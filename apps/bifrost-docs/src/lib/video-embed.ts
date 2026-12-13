@@ -36,7 +36,7 @@ function youtubeId(url: URL) {
 }
 
 /**
- * Returns a player descriptor only for canonical HTTPS URLs that we control.
+ * Returns a player descriptor only for supported HTTPS video URLs.
  * The original `href` is deliberately retained for the saved document and the
  * reader's fallback link; only the iframe source is generated here.
  */
@@ -45,7 +45,7 @@ export function resolveVideoEmbed(href: string): VideoEmbed | null {
   if (!savedHref) return null;
   let url: URL;
   try { url = new URL(savedHref); } catch { return null; }
-  if (url.protocol !== "https:" || url.username || url.password) return null;
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
 
   const youtube = youtubeId(url);
   if (YOUTUBE_ID.test(youtube)) return {
@@ -80,18 +80,6 @@ export function resolveVideoEmbed(href: string): VideoEmbed | null {
 
 function videoLabel(embed: VideoEmbed) {
   return `Watch ${embed.provider} video`;
-}
-
-/** Insert the saved, ordinary Tiptap link used as the reader's embed signal. */
-export function insertVideoEmbedLink(editor: Editor, href: string) {
-  const embed = resolveVideoEmbed(href);
-  if (!embed) return false;
-  if (!editor.state.selection.empty) return editor.chain().focus().setMark("videoEmbed", { href: embed.href }).run();
-  return editor.chain().focus().insertContent({
-    type: "text",
-    text: videoLabel(embed),
-    marks: [{ type: "videoEmbed", attrs: { href: embed.href } }],
-  }).run();
 }
 
 function insertVideoEmbedWithChain(editor: Editor, chain: Editor["chain"], href: string) {
@@ -169,7 +157,7 @@ export function renderVideoEmbeds(root: ParentNode) {
     frame.setAttribute("loading", "lazy");
     frame.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
     frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-presentation allow-popups");
-    frame.setAttribute("allow", "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share");
+    frame.setAttribute("allow", "encrypted-media; picture-in-picture; fullscreen");
     frame.setAttribute("allowfullscreen", "");
     const caption = doc.createElement("figcaption");
     const fallback = doc.createElement("a");

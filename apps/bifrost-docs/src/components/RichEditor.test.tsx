@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RichEditor } from "./RichEditor";
+import { RichContent } from "./RichContent";
 
 const managedImageMocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -13,6 +14,14 @@ vi.mock("bifrost", () => ({
   tables: { get: managedImageMocks.get },
   files: { download: managedImageMocks.download },
 }));
+
+// ProseMirror measures the focused selection in an animation frame. jsdom has no layout.
+if (!Range.prototype.getClientRects) {
+  Object.defineProperties(Range.prototype, {
+    getClientRects: { configurable: true, value: () => [] },
+    getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+  });
+}
 
 describe("RichEditor", () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -49,6 +58,25 @@ describe("RichEditor", () => {
     expect(screen.queryByRole("button", { name: "Insert image" })).not.toBeInTheDocument();
   });
 
+  it("inserts an explicit video and preserves it when a draft reopens", async () => {
+    const onChange = vi.fn();
+    vi.stubGlobal("prompt", () => "https://youtu.be/dQw4w9WgXcQ");
+    const first = render(<RichEditor label="Content" value="<p>Training</p>" onChange={onChange} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Insert video" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const html = onChange.mock.lastCall?.[0];
+    expect(html).toContain("data-video-embed");
+    expect(html).not.toContain("<iframe");
+    first.unmount();
+    const reopened = render(<RichEditor label="Content" value={html} onChange={vi.fn()} />);
+    expect(await screen.findByRole("link", { name: /YouTube/ })).toHaveAttribute("data-video-embed");
+    reopened.unmount();
+    const reader = render(<RichContent organizationId="org-1" html={html + '<iframe src="https://example.org"></iframe>'} />);
+    expect(await screen.findByTitle("Embedded YouTube video")).toHaveAttribute("src", "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(reader.container.querySelectorAll("iframe")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /YouTube/ })).toHaveAttribute("href", "https://youtu.be/dQw4w9WgXcQ");
+  });
+
   it("offers image upload only when an uploader is provided", async () => {
     const onChange = vi.fn();
     const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:img-1");
@@ -78,6 +106,111 @@ describe("RichEditor", () => {
 
       await waitFor(() => expect(onImageUpload).toHaveBeenCalledWith(file));
       expect(container.querySelector('img[src^="blob:"]')).not.toBeNull();
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
+    }
+  });
+
+  it("keeps mixed Word paste text and screenshot positions while uploading its images", async () => {
+    const onChange = vi.fn();
+    const onImageUpload = vi.fn()
+      .mockResolvedValueOnce("bifrost-attachment:data-screenshot")
+      .mockResolvedValueOnce("bifrost-attachment:clipboard-screenshot");
+    const original = URL.createObjectURL;
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn((file: File) => `blob:${file.name}`) });
+    try {
+      const { container } = render(
+        <RichEditor label="Content" value="<p>Paste target</p>" onChange={onChange} onImageUpload={onImageUpload} />,
+      );
+      const target = (await screen.findByText("Paste target")).closest(".tiptap")!;
+      const clipboardScreenshot = new File(["clipboard"], "authenticated.png", { type: "image/png" });
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", {
+        value: {
+          files: [clipboardScreenshot],
+          types: ["Files", "text/html"],
+          getData: (type: string) => type === "text/html"
+            ? '<p>Before</p><p><img src="data:image/png;base64,cG5n" alt="Data screenshot"></p><p>Between</p><img src="https://word.example.test/authenticated.png" alt="Clipboard screenshot"><p>After</p>'
+            : "",
+        },
+      });
+      fireEvent(target, paste);
+
+      await waitFor(() => expect(onImageUpload).toHaveBeenCalledTimes(2));
+      expect(onImageUpload.mock.calls[1][0]).toBe(clipboardScreenshot);
+      await waitFor(() => {
+        const html = String(onChange.mock.calls.at(-1)?.[0]);
+        expect(html).toContain("Before");
+        expect(html).toContain("Between");
+        expect(html).toContain("After");
+        expect(html).toContain("bifrost-attachment:data-screenshot");
+        expect(html).toContain("bifrost-attachment:clipboard-screenshot");
+        expect(html).not.toContain("data:image");
+        expect(html).not.toContain("word.example.test");
+        expect(html).not.toContain("about:blank#bifrost-paste-image");
+        expect(html).not.toContain("bifrost-pending:");
+      });
+      expect(container.querySelectorAll('img[src^="blob:"]')).toHaveLength(2);
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
+    }
+  });
+
+  it("does not serialize an in-flight mixed-paste placeholder before its upload resolves", async () => {
+    const onChange = vi.fn();
+    let resolveUpload!: (reference: string) => void;
+    const onImageUpload = vi.fn(() => new Promise<string>((resolve) => { resolveUpload = resolve; }));
+    const original = URL.createObjectURL;
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: () => "blob:in-flight" });
+    try {
+      render(<RichEditor label="Content" value="<p>Paste target</p>" onChange={onChange} onImageUpload={onImageUpload} />);
+      const target = (await screen.findByText("Paste target")).closest(".tiptap")!;
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", {
+        value: { files: [], types: ["text/html"], getData: () => '<p>Before <img src="data:image/png;base64,cG5n"></p><p>After</p>' },
+      });
+      fireEvent(target, paste);
+
+      await waitFor(() => expect(onImageUpload).toHaveBeenCalledTimes(1));
+      const whileUploading = String(onChange.mock.calls.at(-1)?.[0]);
+      expect(whileUploading).toContain("Before");
+      expect(whileUploading).toContain("After");
+      expect(whileUploading).not.toContain("bifrost-pending:");
+      expect(whileUploading).not.toContain("about:blank#bifrost-paste-image");
+      expect(whileUploading).not.toContain("blob:in-flight");
+
+      resolveUpload("bifrost-attachment:uploaded-after-save");
+      await waitFor(() => expect(String(onChange.mock.calls.at(-1)?.[0])).toContain("bifrost-attachment:uploaded-after-save"));
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
+    }
+  });
+
+  it("keeps staged new-document image references when other content updates", async () => {
+    const onChange = vi.fn();
+    render(<RichEditor label="Content" value={'<p>Draft</p><img src="bifrost-pending:stage-image-1" alt="Staged">'} onChange={onChange} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Insert table" }));
+    await waitFor(() => expect(String(onChange.mock.calls.at(-1)?.[0])).toContain("bifrost-pending:stage-image-1"));
+  });
+
+  it("keeps HTML text when a clipboard image file has no HTML image tag", async () => {
+    const onChange = vi.fn();
+    const screenshot = new File(["png"], "screenshot.png", { type: "image/png" });
+    const original = URL.createObjectURL;
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: () => "blob:html-file" });
+    try {
+      render(<RichEditor label="Content" value="<p>Paste target</p>" onChange={onChange} onImageUpload={vi.fn().mockResolvedValue("bifrost-attachment:html-file")} />);
+      const target = (await screen.findByText("Paste target")).closest(".tiptap")!;
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: { files: [screenshot], types: ["Files", "text/html"], getData: () => "<p>Word notes</p>" } });
+      fireEvent(target, paste);
+
+      await waitFor(() => {
+        const html = String(onChange.mock.calls.at(-1)?.[0]);
+        expect(html).toContain("Word notes");
+        expect(html).toContain("bifrost-attachment:html-file");
+      });
     } finally {
       Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
     }

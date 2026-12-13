@@ -117,6 +117,15 @@ def test_sanitizer_strips_active_content_and_keeps_structure():
     assert rb.sanitize_html('<a href=" JaVaScRiPt:alert(1)">x</a><svg><script>1</script></svg>ok') == "<a>x</a>ok"
 
 
+def test_runbook_keeps_task_state_and_callouts_without_live_inputs():
+    html = rb.sanitize_html(
+        '<aside data-callout="note"><h4>Verify</h4><ul>'
+        '<li data-type="taskItem" data-checked="true"><input type="checkbox" checked>Done</li>'
+        '<li data-type="taskItem" data-checked="false"><input type="checkbox">Next</li></ul></aside>'
+    )
+    assert html == "<aside><h4>Verify</h4><ul><li>☑ Done</li><li>☐ Next</li></ul></aside>"
+
+
 def test_omitted_images_render_placeholders():
     html = rb.sanitize_html('<img src="bifrost-attachment:a"><img src="bifrost-attachment:b">', {"a": {"omitted": "big.png", "reason": "limit"}})
     assert "[image omitted: big.png]" in html and "[image unavailable: image]" in html and "<img" not in html

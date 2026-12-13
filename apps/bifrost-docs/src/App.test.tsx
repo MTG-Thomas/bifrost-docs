@@ -114,7 +114,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/administration");
     expect(await screen.findByRole("heading", { name: "Administration" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Administration" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: /Data operations/ })).toHaveAttribute("href", "/migration");
+    expect(await screen.findByRole("link", { name: /Data operations/ })).toHaveAttribute("href", "/migration");
   });
 
   it("keeps the Administration page and header link from non-administrators", async () => {

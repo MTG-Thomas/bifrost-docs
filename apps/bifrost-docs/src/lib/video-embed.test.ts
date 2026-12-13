@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { insertVideoEmbedLink, resolveVideoEmbed, renderVideoEmbeds } from "./video-embed";
+import { describe, expect, it } from "vitest";
+import { resolveVideoEmbed, renderVideoEmbeds } from "./video-embed";
 
 describe("resolveVideoEmbed", () => {
   it("normalizes supported YouTube URLs to a privacy-enhanced player", () => {
@@ -60,21 +60,5 @@ describe("renderVideoEmbeds", () => {
     expect(template.content.querySelector("figure")).toBeNull();
     expect(template.content.querySelectorAll("a")).toHaveLength(2);
     expect(template.content.querySelector("a")?.getAttribute("href")).toBe("https://youtu.be/dQw4w9WgXcQ");
-  });
-});
-
-describe("insertVideoEmbedLink", () => {
-  it("inserts a normal link rather than video markup", () => {
-    const run = vi.fn(() => true);
-    const insertContent = vi.fn(() => ({ run }));
-    const focus = vi.fn(() => ({ insertContent }));
-    const editor = { state: { selection: { empty: true } }, chain: () => ({ focus }) } as never;
-
-    expect(insertVideoEmbedLink(editor, "https://youtu.be/dQw4w9WgXcQ")).toBe(true);
-    expect(insertContent).toHaveBeenCalledWith({
-      type: "text",
-      text: "Watch YouTube video",
-      marks: [{ type: "videoEmbed", attrs: { href: "https://youtu.be/dQw4w9WgXcQ" } }],
-    });
   });
 });

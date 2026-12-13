@@ -22,7 +22,7 @@ ATTACHMENT_SCHEME = "bifrost-attachment:"
 MASKED = "•" * 8
 
 _ALLOWED_TAGS = frozenset({
-    "a", "abbr", "b", "blockquote", "br", "caption", "code", "col", "colgroup", "dd", "del", "div", "dl", "dt",
+    "a", "abbr", "aside", "b", "blockquote", "br", "caption", "code", "col", "colgroup", "dd", "del", "div", "dl", "dt",
     "em", "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "ins", "kbd", "li",
     "mark", "ol", "p", "pre", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "table",
     "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul", "section", "article", "header", "footer",
@@ -147,6 +147,9 @@ class _Sanitizer(HTMLParser):
             return
         kept = self._attrs(tag, attrs)
         self.out.append(f"<{tag}" + "".join(f' {name}="{esc(value)}"' for name, value in kept) + ">")
+        if tag == "li" and dict(attrs).get("data-type") == "taskItem":
+            # Offline runbooks never contain interactive inputs.
+            self.out.append("☑ " if dict(attrs).get("data-checked") == "true" else "☐ ")
         if tag not in _VOID_TAGS:
             self.stack.append(tag)
 
@@ -449,6 +452,7 @@ h1 { margin: 0; font-size: 34px; line-height: 1.15; overflow-wrap: anywhere; }
 .doc-meta { margin: 4px 0 16px; color: var(--muted); font-size: 12px; }
 .rich, .plain { overflow-wrap: anywhere; }
 .plain { white-space: pre-wrap; }
+.rich aside { border-left: 4px solid #537499; background: #f2f6fb; padding: 8px 12px; }
 .rich h1 { font-size: 22px; } .rich h2 { font-size: 19px; } .rich h3 { font-size: 17px; } .rich h4, .rich h5, .rich h6 { font-size: 15px; }
 .rich h1, .rich h2, .rich h3, .rich h4, .rich h5, .rich h6 { margin: 1.2em 0 .4em; line-height: 1.3; }
 .rich p { margin: 0 0 .75em; }

@@ -11,7 +11,9 @@ syncing until you cut over.
 ## What is included
 
 - **Documents.** A wiki with nested folders, an outline, a rich editor, inline images,
-  attachments and related items. Drafts are created by people or the agent. Restricted
+  attachments and related items. SOPs support checklists, callouts, highlights, text colors,
+  four heading levels and embedded YouTube and Microsoft Stream videos. Use Insert video
+  for a player or Set link for an ordinary link. Drafts are created by people or the agent. Restricted
   documents and folders are visible only to Docs Administrators.
 - **Passwords.** Usernames, URLs, notes and password values are stored encrypted, as are
   one-time-password seeds. People reveal or copy a value, or the current TOTP code, through an
@@ -22,8 +24,8 @@ syncing until you cut over.
 - **Live domain and certificate checks.** A daily job, plus a "Check now" button, checks TLS,
   registration (RDAP), DNS snapshots and change history, and website reachability. Results
   feed a health board and an organization home-page tile.
-- **Custom assets.** You define asset types and their fields, the same model as IT Glue
-  flexible assets.
+- **Custom assets.** Provider administrators define types once in Settings → Custom asset
+  types. Each organization keeps its own records and access grants.
 - **Organization home pages.** Each organization has a dashboard of tiles. Other Solutions,
   workflows and agents can publish their own tiles; see [docs/DASH_TILES.md](docs/DASH_TILES.md).
 - **Search and agents.** Catalog search works across record types. The **Bifrost
