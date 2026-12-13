@@ -46,10 +46,24 @@ describe("imported document cleanup", () => {
     expect(html).toContain('id="section-setup-2"');
   });
 
+  it("includes h4 sections in the reader outline", () => {
+    const { headings, html } = run("<h4>Advanced setup</h4>");
+    expect(headings).toEqual([{ id: "section-advanced-setup", level: 4, text: "Advanced setup" }]);
+    expect(html).toContain('id="section-advanced-setup"');
+  });
+
   it("keeps meaningful table cell highlights but drops white backgrounds", () => {
     const { html } = run('<table><tr><td style="background-color: #ffff00">a</td><td style="background: #ffffff">b</td></tr></table>');
     expect(html).toContain('style="background-color: #ffff00"');
     expect(html).not.toContain("#ffffff");
+  });
+
+  it("keeps intentional editor colors, highlights, callouts, and task completion state", () => {
+    const { html } = run('<p><span data-text-color="#2563eb" style="color: #2563eb">Blue text</span> <mark style="background-color: #fef08a">highlight</mark></p><aside data-callout="note">Read this</aside><ul data-type="taskList"><li data-type="taskItem" data-checked="true">Done</li></ul>');
+    expect(html).toContain('<span data-text-color="#2563eb" style="color: #2563eb">Blue text</span>');
+    expect(html).toContain('<mark style="background-color: #fef08a">highlight</mark>');
+    expect(html).toContain('<aside data-callout="note">Read this</aside>');
+    expect(html).toContain('data-checked="true"');
   });
 
   it("keeps authored heading anchors and linked title blocks", () => {
