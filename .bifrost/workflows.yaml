@@ -302,7 +302,7 @@ workflows:
     path: functions/authoring.py
     function_name: docs_create_draft
     type: tool
-    description: "Create a bounded, tenant-scoped Bifrost Docs draft with safe ticket citations."
+    description: "Create a bounded, tenant-scoped Bifrost Docs draft with safe ticket citations and inline screenshots."
     category: Bifrost Docs Authoring
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -313,7 +313,7 @@ workflows:
     path: functions/authoring.py
     function_name: docs_update_draft
     type: tool
-    description: "Update a bounded Bifrost Docs native draft before provider Docs Admin publication."
+    description: "Update a bounded Bifrost Docs native draft and attach inline screenshots before provider Docs Admin publication."
     category: Bifrost Docs Authoring
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
