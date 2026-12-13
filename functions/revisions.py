@@ -7,6 +7,7 @@ from typing import Any
 from bifrost import UserError, context, tables, workflow
 
 from modules import docs_access, revisions
+from modules.document_metadata import METADATA_FIELDS, normalize as normalize_document_metadata
 
 EDITABLE_KINDS = ("configurations", "locations", "domains", "ssl-certificates", "flexible-assets", "passwords")
 _MAX_TEXT = 100_000
@@ -127,6 +128,15 @@ async def docs_restore_revision(revision_id: str) -> dict[str, Any]:
     values = revision.get("values") if isinstance(revision.get("values"), dict) else {}
     _, fields = revisions.tracked(kind)
     restored = {field: values.get(field) for field in fields if field in values}
+    if kind == "documents":
+        # Revisions are durable data. Validate their optional metadata again
+        # before restoring so malformed historical rows cannot bypass the same
+        # constraints enforced by document edit workflows.
+        restored.update(normalize_document_metadata({
+            field: "" if restored[field] is None else restored[field]
+            for field in METADATA_FIELDS
+            if field in restored
+        }))
     if kind == "documents" and restored.get("folder_id") and restored["folder_id"] != data.get("folder_id"):
         folder = await tables.get("docs-document-folders", str(restored["folder_id"]))
         if folder is None or (not docs_access.is_unrestricted(_data(folder)) and not await docs_access.caller_is_docs_admin()):

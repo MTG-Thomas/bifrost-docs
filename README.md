@@ -12,7 +12,10 @@ syncing until you cut over.
 
 - **Documents.** A wiki with nested folders, an outline, a rich editor, inline images,
   attachments and related items. SOPs support checklists, callouts, highlights, text colors,
-  four heading levels and embedded YouTube and Microsoft Stream videos. Use Insert video
+  four heading levels and embedded YouTube and Microsoft Stream videos. Expand Document
+  details to record a version label, owner, last review date and next review date. The
+  owner is a person or team name and does not grant access. Publishing and archiving
+  control status. Saving an edit leaves the version label and review dates as entered. Use Insert video
   for a player or Set link for an ordinary link. Drafts are created by people or the agent. Restricted
   documents and folders are visible only to Docs Administrators.
 - **Passwords.** Usernames, URLs, notes and password values are stored encrypted, as are

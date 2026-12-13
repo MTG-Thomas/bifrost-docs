@@ -243,6 +243,14 @@ tables:
         type: string
       - name: source_refs
         type: json
+      - name: version_label
+        type: string
+      - name: owner
+        type: string
+      - name: last_reviewed_at
+        type: string
+      - name: next_review_at
+        type: string
       - name: published_at
         type: datetime
       - name: archived

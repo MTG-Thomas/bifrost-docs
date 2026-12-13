@@ -24,3 +24,7 @@
 @media (max-width: 1023px) { .wiki-editor__bar { margin: -4px -24px 6px; padding: 10px 24px; } .wiki-editor__surface .rich-toolbar { top: 54px; } }
 @media (max-width: 480px) { .wiki-editor__bar { margin-inline: -16px; padding-inline: 16px; } .wiki-editor__hint { display: none; } .wiki-editor__buttons { width: 100%; } .wiki-editor__buttons .bds-button { flex: 1 1 0; justify-content: center; } }
 .wiki-editor__note { margin: 0; color: var(--bf-muted); font-size: 12.5px; }
+.wiki-editor__properties > .document-details { flex: 1 0 100%; max-width: none; }
+.document-details summary { width: fit-content; cursor: pointer; color: var(--bf-ink); font-size: 13px; font-weight: 600; }
+.document-details__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
+.document-details__fields .bds-field { min-width: 0; }

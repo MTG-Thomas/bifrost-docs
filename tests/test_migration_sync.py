@@ -906,6 +906,7 @@ async def test_unchanged_document_parent_watermark_still_overwrites_when_section
         "content": "Locally edited body",
         "restricted": False,
         "raw": prior_source,
+        "owner": "Service Desk",
         "source_content_fingerprint": hydrated_document_content_fingerprint(prior_source),
     }
     upserts: list[tuple[str, str, dict]] = []
@@ -959,6 +960,7 @@ async def test_unchanged_document_parent_watermark_still_overwrites_when_section
     assert hydrated_calls == 1
     row = next(data for table, _, data in upserts if table == spec.table)
     assert row["content"] == "New IT Glue body"
+    assert row["owner"] == "Service Desk"
     assert indexed == [destination_id]
 
 

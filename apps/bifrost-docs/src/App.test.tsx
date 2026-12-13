@@ -503,6 +503,23 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 
+  it("saves just the changed review details without overwriting the document lifecycle", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.get.mockResolvedValue({ ...draft, data: { ...draft.data, version_label: "3.2", owner: "Ops", last_reviewed_at: "2026-10-01" } });
+    renderApp("/org/org-1/documents/document-1");
+    expect(await screen.findByText("3.2")).toBeVisible();
+    expect(screen.getByText("Ops")).toBeVisible();
+    expect(document.querySelector('time[datetime="2026-10-01"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Owner"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Next review"), { target: { value: "2027-04-01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/authoring.py::docs_update_draft", {
+      document_id: "document-1", title: "Draft runbook", content: "Draft content", folder_id: null,
+      metadata: { owner: "", next_review_at: "2027-04-01" },
+    }));
+  });
+
   it("saves an in-place document edit through the draft workflow and returns to the reader", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.get.mockResolvedValueOnce(draft).mockResolvedValue({ ...draft, data: { ...draft.data, name: "Renamed runbook" } });

@@ -32,6 +32,8 @@ class RecordTables:
 def env(monkeypatch, revision_store):
     rows = {
         ("docs-configurations", "cfg-1"): {"organization_id": "org-a", "name": "Firewall", "hostname": "fw-01", "restricted": False},
+        ("docs-documents", "doc-1"): {"organization_id": "org-a", "name": "Runbook", "content": "Original", "restricted": False,
+                                      "version_label": "2.0", "owner": "Operations", "last_reviewed_at": "2026-01-01", "next_review_at": "2026-07-01"},
         ("docs-passwords", "pw-1"): {"organization_id": "org-a", "name": "Admin", "restricted": False, "secret_ciphertext": "OLD", "secret_nonce": "N1", "has_password": True},
         ("docs-configurations", "cfg-b"): {"organization_id": "org-b", "name": "Other", "restricted": False},
     }
@@ -97,6 +99,35 @@ def test_password_revisions_hide_secrets_but_restore_them(env) -> None:
     assert "secret_ciphertext" not in revision["values"] and "secret_ciphertext" not in listed["current"]
     asyncio.run(revision_workflows.docs_restore_revision(revision["id"]))
     assert env.store.rows[("docs-passwords", "pw-1")]["secret_ciphertext"] == "OLD"
+
+
+def test_document_metadata_is_visible_in_history_and_restored(env) -> None:
+    before = dict(env.store.rows[("docs-documents", "doc-1")])
+    asyncio.run(revisions.record("documents", "doc-1", "org-a", before))
+    env.store.rows[("docs-documents", "doc-1")].update(owner=None, next_review_at="2027-01-01")
+
+    listed = asyncio.run(revision_workflows.docs_list_revisions("documents", "doc-1"))
+    [revision] = listed["revisions"]
+    assert revision["changed"] == ["Owner", "Next review"]
+    assert revision["values"]["owner"] == "Operations"
+
+    asyncio.run(revision_workflows.docs_restore_revision(revision["id"]))
+    restored = env.store.rows[("docs-documents", "doc-1")]
+    assert restored["owner"] == "Operations"
+    assert restored["next_review_at"] == "2026-07-01"
+
+
+def test_document_restore_revalidates_metadata_from_revision_storage(env) -> None:
+    before = dict(env.store.rows[("docs-documents", "doc-1")])
+    asyncio.run(revisions.record("documents", "doc-1", "org-a", before))
+    revision_id, revision = next(iter(env.revisions.rows.items()))
+    revision["values"]["last_reviewed_at"] = "January 1, 2026"
+    env.store.rows[("docs-documents", "doc-1")]["last_reviewed_at"] = "2027-01-01"
+
+    with pytest.raises(docs_access.UserError, match="YYYY-MM-DD"):
+        asyncio.run(revision_workflows.docs_restore_revision(revision_id))
+
+    assert env.store.rows[("docs-documents", "doc-1")]["last_reviewed_at"] == "2027-01-01"
 
 
 def test_history_is_capped_per_record(env) -> None:

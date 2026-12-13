@@ -88,6 +88,40 @@ def test_create_draft_writes_a_native_scoped_draft_and_audit_event(monkeypatch) 
     assert audit["organization_id"] == "customer-a"
 
 
+def test_draft_metadata_is_optional_partial_and_revisioned(monkeypatch, revision_store) -> None:
+    tables = _Tables()
+    _set_context(monkeypatch, org_id="customer-a")
+    monkeypatch.setattr(authoring, "tables", tables)
+    monkeypatch.setattr(authoring.uuid, "uuid4", lambda: "native-doc-1")
+
+    asyncio.run(
+        authoring.docs_create_draft(
+            organization_id="customer-a",
+            title="VPN recovery",
+            content="Use the managed VPN client.",
+            metadata={
+                "version_label": "3.2",
+                "owner": "Network team",
+                "last_reviewed_at": "2026-12-01",
+            },
+        )
+    )
+    asyncio.run(
+        authoring.docs_update_draft(
+            "native-doc-1",
+            metadata={"owner": "", "next_review_at": "2027-06-01"},
+        )
+    )
+
+    document = tables.rows["native-doc-1"]
+    assert document["version_label"] == "3.2"  # an omitted field is preserved
+    assert document["owner"] is None  # a blank supplied value clears it
+    assert document["last_reviewed_at"] == "2026-12-01"
+    assert document["next_review_at"] == "2027-06-01"
+    [revision] = revision_store.rows.values()
+    assert revision["values"]["owner"] == "Network team"
+
+
 def test_draft_authoring_replaces_cid_image_placeholders_in_one_call(monkeypatch) -> None:
     """Authors can persist an inline screenshot without a separate file workflow."""
     tables = _Tables()

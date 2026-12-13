@@ -21,6 +21,7 @@ from functions.file_grants import docs_ensure_file_grant
 from functions.indexing import sync_document_index
 from modules import docs_access, revisions
 from modules.docs_access import caller_is_docs_admin, require_editor, require_unrestricted_or_admin
+from modules.document_metadata import METADATA_FIELDS, normalize as normalize_metadata
 from modules.indexing_core import contains_secret_like_text
 from modules.migration_core import safe_file_name
 
@@ -297,6 +298,7 @@ async def docs_create_draft(
     source_refs: list[dict[str, str]] | None = None,
     folder_id: str | None = None,
     inline_images: list[dict[str, str]] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a native organization-scoped draft; it is never globally visible.
 
@@ -309,6 +311,7 @@ async def docs_create_draft(
     await docs_access.require_type(target_org, "documents")
     await require_editor("Creating a draft")
     safe_title, supplied_content, safe_refs = _validate_document_input(title, content, source_refs)
+    metadata_changes = normalize_metadata(metadata)
     safe_folder_id, folder_restricted = await _validate_document_folder(target_org, folder_id)
     if folder_restricted and not await caller_is_docs_admin():
         raise UserError("Creating a document in a restricted folder requires Bifrost Docs Administrator access")
@@ -336,6 +339,7 @@ async def docs_create_draft(
             "folder_id": safe_folder_id,
             "archived": False,
             "restricted": folder_restricted,
+            **metadata_changes,
         },
         id=document_id,
         scope=target_org,
@@ -380,15 +384,17 @@ async def docs_update_draft(
     source_refs: list[dict[str, str]] | None = None,
     folder_id: str | None = _FOLDER_UNSET,
     inline_images: list[dict[str, str]] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Update only a native draft after validating tenant authority and safe content.
 
-    Omitting ``folder_id`` leaves the current folder unchanged; an explicit
-    null or blank value clears it.
+    Omitting ``folder_id`` or a metadata field leaves its current value
+    unchanged; an explicit null/blank folder or blank metadata value clears it.
     """
     doc_id, existing = await _get_native_draft(document_id)
     org_id = str(existing["organization_id"])
     changes: dict[str, Any] = {"source_updated_at": _now()}
+    metadata_changes = normalize_metadata(metadata)
     if title is not None or content is not None or source_refs is not None or inline_images is not None:
         safe_title, safe_content, safe_refs = _validate_document_input(
             title if title is not None else str(existing.get("name") or ""),
@@ -413,11 +419,16 @@ async def docs_update_draft(
                 "Moving an existing draft into a restricted folder requires a restriction promotion workflow"
             )
         changes["folder_id"] = safe_folder_id
+    changes.update(metadata_changes)
     restricted = not docs_access.is_unrestricted(existing)
     attachment_ids: list[str] = []
     try:
         attachment_ids = await _store_inline_images(org_id, doc_id, prepared_images, restricted)
-        if any(existing.get(key) != value for key, value in changes.items() if key in ("name", "content", "folder_id")):
+        if any(
+            existing.get(key) != value
+            for key, value in changes.items()
+            if key in {"name", "content", "folder_id", *METADATA_FIELDS}
+        ):
             await revisions.record("documents", doc_id, org_id, existing)
         await tables.update(
             DOCUMENTS_TABLE,

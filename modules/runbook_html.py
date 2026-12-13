@@ -511,7 +511,11 @@ def document_html(entry: dict[str, Any]) -> str:
     """One document article; ``entry`` carries the pre-sanitized body."""
     path = f'<p class="doc-path">{esc(entry.get("folder") or "Unfiled")}</p>'
     updated = date_text(entry.get("updated"))
-    meta = f'<p class="doc-meta">Updated {esc(updated)}</p>' if updated else ""
+    details = [f"Updated {esc(updated)}"] if updated else []
+    for field, label in (("version_label", "Version"), ("owner", "Owner"), ("last_reviewed_at", "Last reviewed"), ("next_review_at", "Next review")):
+        if entry.get(field):
+            details.append(f"{label} {esc(entry[field])}")
+    meta = f'<p class="doc-meta">{" · ".join(details)}</p>' if details else ""
     body = entry.get("body") or '<p class="empty">This document has no content.</p>'
     return f'<article class="document" id="{esc(entry["anchor"])}">{path}<h3>{esc(entry.get("name"))}</h3>{meta}{body}</article>'
 

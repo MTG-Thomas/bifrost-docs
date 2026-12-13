@@ -18,7 +18,7 @@ def _seed():
     password.update(docs_secrets.encrypt_with(KEYRING, "org-a", "docs-passwords", "pw-1", {"password": "hunter2", "notes": "secret note"}))
     return {
         "docs-documents": {
-            "doc-1": {"organization_id": "org-a", "name": "Onboarding", "folder_id": "f-2", "restricted": False, "source_updated_at": "2026-10-04T10:00:00Z",
+            "doc-1": {"organization_id": "org-a", "name": "Onboarding", "folder_id": "f-2", "owner": "Ops & IT", "restricted": False, "source_updated_at": "2026-10-04T10:00:00Z",
                       "content": '<h2>Steps</h2><ol class="docs-steps"><li>Plug in</li><li>Power on</li></ol>'
                                  '<p onclick="steal()">Hello <img src="bifrost-attachment:att-1" alt="Rack" onerror="x()"></p>'
                                  '<script>window.pwned = 1</script><style>body{display:none}</style><iframe src="https://evil.test"></iframe>'
@@ -155,6 +155,7 @@ def test_runbook_html_is_standalone_paginated_and_complete(env):
         assert css in html
     assert "Print / Save as PDF" in html and ".toolbar { display: none !important; }" in html
     # Title page, org cover, contents with in-page anchors.
+    assert "Owner Ops &amp; IT" in html
     assert "IT documentation runbook" in html and "Requested by Pat" in html
     assert '<nav class="toc" aria-label="provider name contents">' not in html
     assert 'aria-label="Alpha Co contents"' in html

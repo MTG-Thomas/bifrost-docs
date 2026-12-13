@@ -24,7 +24,7 @@ SECRET_FIELDS = ("secret_algorithm", "secret_key_version", "secret_nonce", "secr
 
 # kind -> (table, tracked fields). Edit and restore touch only these fields.
 TRACKED: dict[str, tuple[str, tuple[str, ...]]] = {
-    "documents": ("docs-documents", ("name", "content", "folder_id")),
+    "documents": ("docs-documents", ("name", "content", "folder_id", "version_label", "owner", "last_reviewed_at", "next_review_at")),
     "configurations": ("docs-configurations", ("name", "hostname", "serial_number", "asset_tag", "manufacturer_name", "model_name", "ip_address",
                                                "mac_address", "notes", "configuration_type_name", "configuration_status_name", "warranty_expires_at")),
     "locations": ("docs-locations", ("name", "notes", "address_1", "address_2", "city", "region", "postal_code", "country", "phone")),
@@ -35,7 +35,7 @@ TRACKED: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 FIELD_LABELS = {
-    "name": "Name", "content": "Content", "folder_id": "Folder", "hostname": "Hostname", "serial_number": "Serial number", "asset_tag": "Asset tag",
+    "name": "Name", "content": "Content", "folder_id": "Folder", "version_label": "Version label", "owner": "Owner", "last_reviewed_at": "Last reviewed", "next_review_at": "Next review", "hostname": "Hostname", "serial_number": "Serial number", "asset_tag": "Asset tag",
     "manufacturer_name": "Manufacturer", "model_name": "Model", "ip_address": "IP address", "mac_address": "MAC address", "notes": "Notes",
     "configuration_type_name": "Type", "configuration_status_name": "Status", "warranty_expires_at": "Warranty expires", "address_1": "Address",
     "address_2": "Address line 2", "city": "City", "region": "Region", "postal_code": "Postal code", "country": "Country", "phone": "Phone",

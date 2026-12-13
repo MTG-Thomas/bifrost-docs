@@ -97,6 +97,53 @@ def test_update_preserves_itglue_provenance_and_refreshes_the_tenant_index(monke
     assert "source_updated_at" not in updates[0][2]
 
 
+def test_update_document_merges_and_clears_optional_metadata(monkeypatch) -> None:
+    document = {
+        "organization_id": "customer-a",
+        "source_system": "itglue",
+        "source_id": "itglue-doc-1",
+        "name": "Imported document",
+        "content": "Imported content",
+        "version_label": "2.0",
+        "owner": "Original owner",
+        "last_reviewed_at": "2026-01-15",
+        "next_review_at": "2026-07-15",
+        "restricted": False,
+    }
+    updates: list[dict] = []
+
+    class Tables:
+        async def get(self, table, row_id, **_kwargs):
+            assert (table, row_id) == (document_mutations.DOCUMENTS_TABLE, "doc-1")
+            return SimpleNamespace(id=row_id, data=dict(document))
+
+        async def update(self, _table, _row_id, data, **_kwargs):
+            document.update(data)
+            updates.append(dict(data))
+
+        async def insert(self, *_args, **_kwargs):
+            return None
+
+    async def sync(*_args):
+        return None
+
+    _set_context(monkeypatch, org_id="customer-a")
+    monkeypatch.setattr(document_mutations, "tables", Tables())
+    monkeypatch.setattr(document_mutations, "sync_document_index", sync)
+
+    asyncio.run(
+        document_mutations.docs_update_document(
+            "doc-1", metadata={"owner": "Docs team", "next_review_at": ""}
+        )
+    )
+
+    assert updates == [{"owner": "Docs team", "next_review_at": None}]
+    assert document["version_label"] == "2.0"
+    assert document["last_reviewed_at"] == "2026-01-15"
+    assert document["owner"] == "Docs team"
+    assert document["next_review_at"] is None
+
+
 def test_customer_cannot_update_another_tenant_document(monkeypatch) -> None:
     class Tables:
         async def get(self, *args, **kwargs):

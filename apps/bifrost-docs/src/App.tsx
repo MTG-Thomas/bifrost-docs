@@ -30,6 +30,7 @@ import { DocumentBreadcrumbs, DocumentReaderLayout, relativeTime } from "./compo
 import { type ReaderHeading } from "./lib/document-html";
 import { FolderOverview } from "./components/wiki/FolderOverview";
 import { LinkedTraitValue, PropertySection, RecordCrumbs, RecordLayout, safeHref, type PropertyRow } from "./components/records/RecordSheet";
+import { DocumentDetails, useDocumentDetails } from "./components/wiki/DocumentDetails";
 import { DocumentEditorShell } from "./components/wiki/DocumentEditorShell";
 import { useMediaQuery } from "./lib/use-media-query";
 import { useDocsSettings } from "./lib/docs-settings";
@@ -307,20 +308,21 @@ function DocumentEditMode({ row, onClose, onSaved }: { row: Row; onClose: () => 
   const [imageBusy, setImageBusy] = useState(false);
   const uploadImage = useImageUploader(organizationId, row.id, Boolean(row.restricted));
   const warning = sourceSyncWarning(row.source_system);
-  const dirty = values.title !== initial.title || values.content !== initial.content || values.folderId !== initial.folderId;
+  const details = useDocumentDetails(row);
+  const dirty = details.dirty || values.title !== initial.title || values.content !== initial.content || values.folderId !== initial.folderId;
   async function save() {
     if (!values.title.trim()) { setError("A title is required."); return; }
     if (!dirty) { onClose(); return; }
     setSaving(true); setError("");
     try {
-      const payload = { document_id: row.id, title: values.title.trim(), content: values.content, folder_id: values.folderId.trim() || null };
+      const payload = { ...details.payload, document_id: row.id, title: values.title.trim(), content: values.content, folder_id: values.folderId.trim() || null };
       if (String(row.source_system) === "bifrost" && String(row.status) === "draft") await updateDraft.mutate(payload); else await updateDocument.mutate(payload);
       onSaved(); onClose();
     } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this document." : errorText(saveError)); setSaving(false); }
   }
   return <DocumentEditorShell imageBusy={imageBusy} heading="Editing" title={values.title} onTitleChange={title => setValues(current => ({ ...current, title }))} dirty={dirty} saving={saving} saveLabel="Save" onSave={() => void save()} onCancel={onClose}
     notices={<>{warning && <BfAlert tone="warning" title="Synced from IT Glue">{warning}</BfAlert>}{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</>}
-    properties={<DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={folderId => setValues(current => ({ ...current, folderId }))} label="Folder" />}
+    properties={<><DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={folderId => setValues(current => ({ ...current, folderId }))} label="Folder" />{details.editor}</>}
     editor={<RichEditor onImageBusyChange={setImageBusy} label="Document content" organizationId={organizationId} value={values.content} onChange={content => setValues(current => ({ ...current, content }))} onImageUpload={uploadImage} />} />;
 }
 function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; row: Row; onClose: () => void; onSaved: () => void }) {
@@ -354,6 +356,7 @@ function CreateRecordDialog({ entry, initialAssetTypeId = "", onClose, onCreated
   return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`New ${lowerLabel(entry.singular)}`} description={target.selected?.name ? `Adds it to ${target.selected.name}. Attachments and related items can be added after it is created.` : "Choose the organization that should own it."} footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving || !creationOrganizationId} icon={saving ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={create}>{saving ? "Creating…" : `Create ${lowerLabel(entry.singular)}`}</BfButton></>}><div className="editor-form">{!scopedCreationOrg && <CreationOrganizationField target={target} />}<EditorFields entry={entry} values={values} organizationId={creationOrganizationId} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not create">{error}</BfAlert>}</div></BfDialog>;
 }
 function NewDocument() {
+  const details = useDocumentDetails();
   const target = useCreationOrganization();
   const { orgId } = useParams<{ orgId: string }>();
   // An org-scoped route is authoritative; the shared selection can briefly reset during a session refresh.
@@ -402,7 +405,7 @@ function NewDocument() {
     let documentId = "";
     const uploadedAttachmentIds: string[] = [];
     try {
-      const result = await create.mutate({ organization_id: draftOrganizationId, title, content: draftContentWithoutPendingImages(content), folder_id: folderId.trim() || null });
+      const result = await create.mutate({ ...details.payload, organization_id: draftOrganizationId, title, content: draftContentWithoutPendingImages(content), folder_id: folderId.trim() || null });
       documentId = result.document_id;
       const resolvedReferences = new Map<string, string>();
       for (const [pendingReference, file] of pendingImages.current) {
@@ -419,10 +422,10 @@ function NewDocument() {
     }
   }
   const creating = create.loading || updateDraft.loading || ensureGrant.loading || registerAttachment.loading;
-  const dirty = Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim() || /<img\b/i.test(content) || folderId !== (searchParams.get("folder") ?? ""));
+  const dirty = details.dirty || Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim() || /<img\b/i.test(content) || folderId !== (searchParams.get("folder") ?? ""));
   return <DocumentEditorShell imageBusy={imageBusy} heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
     notices={<>{!orgId && <CreationOrganizationField target={target} />}<p className="wiki-editor__note">Drafts stay inside {target.selected?.name || "the selected organization"} until a Bifrost Docs Administrator publishes them.</p>{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}</>}
-    properties={<DocumentFolderField organizationId={draftOrganizationId} value={folderId} onValueChange={setFolderId} label="Folder" />}
+    properties={<><DocumentFolderField organizationId={draftOrganizationId} value={folderId} onValueChange={setFolderId} label="Folder" />{details.editor}</>}
     editor={<RichEditor onImageBusyChange={setImageBusy} label="Document content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={draftOrganizationId} placeholder="Start writing, or paste from Word…" />} />;
 }
 
@@ -1155,9 +1158,10 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
       <SourceBadge row={record.row} href={href} />
       {updated && <span className="wiki-doc__meta-item" title={updated.exact}><Clock3 aria-hidden="true" />Updated {updated.label}</span>}
       {record.row.restricted ? <span className="wiki-doc__flag wiki-doc__flag--restricted"><Lock aria-hidden="true" />Restricted</span> : null}
-      {isNativeDraft ? <span className="wiki-doc__flag wiki-doc__flag--draft">Draft</span> : null}
+      {!record.row.archived && record.row.status === "published" ? <span className="wiki-doc__flag">Published</span> : null}
+      {!record.row.archived && record.row.status === "draft" ? <span className="wiki-doc__flag wiki-doc__flag--draft">Draft</span> : null}
       {record.row.archived ? <span className="wiki-doc__flag wiki-doc__flag--archived">Archived</span> : null}
-    </div></>}
+    </div><DocumentDetails row={record.row} /></>}
     notices={<>{isNativeDraft && !mayPublish && <div className="wiki-doc__notice"><BfAlert tone="info" title="Publishing requires Bifrost Docs Editor access">An Editor or Administrator can publish this draft.</BfAlert></div>}{actionError && <div className="wiki-doc__notice"><BfAlert tone="danger" title="Document action failed">{actionError}</BfAlert></div>}</>}
     body={!documentContent ? <p className="muted">This document has no content yet.</p> : looksLikeHtml(documentContent) ? <RichContent key={`${viewerId}:${record.row.id}`} html={documentContent} title={documentName} organizationId={parentOrganizationId} onHeadings={setOutline} /> : <DocumentBody content={documentContent} />}
     outline={outline}

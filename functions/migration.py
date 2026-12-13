@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlparse
 from bifrost import UserError, context, files, integrations, organizations, tables, tool, workflow, workflows
 
 from modules import docs_access
+from modules.document_metadata import METADATA_FIELDS
 from modules.docs_secrets import encrypt_with, initialize_keyring, load_keyring
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes, resource_id, scrub_secrets
 from modules.managed_files import complete_signed_upload
@@ -2584,6 +2585,9 @@ async def _process_resource(
         restricted = bool(domain_row.get("restricted"))
         if spec.name == "passwords":
             domain_row.update(await password_secret_columns(target_org_id, destination_id, hydrated))
+        if spec.name == "documents":
+            # Review details belong to Docs even when IT Glue refreshes the body.
+            domain_row.update({key: destination_data[key] for key in METADATA_FIELDS if key in destination_data})
         await tables.upsert(spec.table, destination_id, domain_row)
 
         await _sync_resource_children(
