@@ -7,6 +7,7 @@ const SAFE_REMOTE_IMAGE = /^https?:$/i;
 export type PastedImage = {
   alt: string;
   file?: File;
+  extra?: boolean;
   placeholder: string;
   source: string;
 };
@@ -89,7 +90,7 @@ export function preparePastedHtml(html: string, clipboardFiles: File[], pasteId 
   remainingFiles.forEach((file) => {
     const index = images.length;
     const placeholder = `${PASTE_IMAGE_PLACEHOLDER}${pasteId}-${index}`;
-    images.push({ alt: file.name, file, placeholder, source: "" });
+    images.push({ alt: file.name, file, extra: true, placeholder, source: "" });
     const paragraph = document.createElement("p");
     const image = document.createElement("img");
     image.setAttribute("src", placeholder);
@@ -114,4 +115,40 @@ export async function loadPastedImageFile(image: PastedImage, fetcher: typeof fe
   const blob = await response.blob();
   if (blob.size > MAX_RICH_IMAGE_BYTES) throw new Error("Images must be smaller than 5 MB.");
   return new File([blob], fileNameFromUrl(remote, blob.type), { type: blob.type });
+}
+
+// Chromium may re-encode an embedded screenshot as a separate clipboard PNG.
+// Compare decoded pixels only for extra files, preserving repeated HTML images.
+async function pngFingerprint(file: File): Promise<string | undefined> {
+  if (file.type !== "image/png" || file.size > MAX_RICH_IMAGE_BYTES) return;
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const { width, height } = bitmap;
+      if (width * height > 8_388_608) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.drawImage(bitmap, 0, 0);
+      const pixels = context.getImageData(0, 0, width, height).data;
+      const digest = await crypto.subtle.digest("SHA-256", pixels);
+      return [width, height, ...new Uint8Array(digest)].join("-");
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return undefined; // Keep the file when comparison isn't available.
+  }
+}
+
+export async function duplicatesInlineImage(file: File, inline: File[], fingerprint = pngFingerprint) {
+  if (!inline.length) return false;
+  const key = await fingerprint(file);
+  if (!key) return false;
+  for (const candidate of inline) {
+    if (await fingerprint(candidate) === key) return true;
+  }
+  return false;
 }

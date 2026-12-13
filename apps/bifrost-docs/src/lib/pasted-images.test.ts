@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadPastedImageFile, preparePastedHtml } from "./pasted-images";
+import { duplicatesInlineImage, loadPastedImageFile, preparePastedHtml } from "./pasted-images";
 
 describe("mixed rich-text image pastes", () => {
   it("keeps surrounding Word HTML and gives inline clipboard files distinct in-place placeholders", () => {
@@ -61,4 +61,14 @@ describe("mixed rich-text image pastes", () => {
     expect(prepared.html).toContain("Notes");
     expect(prepared.html).toContain('src="about:blank#bifrost-paste-image-word-2-1"');
   });
+});
+
+it("only drops surplus clipboard PNGs matching a successfully imported screenshot", async () => {
+  const png = new File(["re-encoded"], "image.png", { type: "image/png" });
+  const prepared = preparePastedHtml('<img src="data:image/png;base64,cG5n">'.repeat(2), [png]);
+  expect(prepared.images.map(image => !!image.extra)).toEqual([false, false, true]);
+  const embedded = await loadPastedImageFile(prepared.images[0]);
+  expect(await duplicatesInlineImage(png, [embedded], async () => "same pixels")).toBe(true);
+  expect(await duplicatesInlineImage(png, [embedded], async file => file.name)).toBe(false);
+  expect(await duplicatesInlineImage(png, [embedded], async () => undefined)).toBe(false);
 });

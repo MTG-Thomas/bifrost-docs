@@ -40,7 +40,7 @@ export function DocumentEditorShell({ heading, title, onTitleChange, properties,
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); if (!saving && !imageBusy) save.current(); }
-      else if (event.key === "Escape" && !savingRef.current && !document.querySelector("dialog[open], [role='dialog']")) { cancelRef.current(); }
+      else if (event.key === "Escape" && !event.defaultPrevented && !savingRef.current && !document.querySelector("dialog[open], [role='dialog']")) { cancelRef.current(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

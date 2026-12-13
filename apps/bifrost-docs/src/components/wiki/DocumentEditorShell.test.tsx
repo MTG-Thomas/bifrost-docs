@@ -67,6 +67,11 @@ describe("DocumentEditorShell", () => {
     expect(onCancel).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Runbook v2");
 
+    const handled = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    handled.preventDefault();
+    fireEvent(window, handled);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
     fireEvent.keyDown(window, { key: "Escape" });
     dialog = screen.getByRole("dialog", { name: "Discard your changes?" });
     // Escape inside the open confirmation does not stack another request.

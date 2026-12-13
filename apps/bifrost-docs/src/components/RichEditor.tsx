@@ -39,7 +39,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { cn } from "@/lib/ds-utils";
-import { loadPastedImageFile, preparePastedHtml } from "@/lib/pasted-images";
+import { duplicatesInlineImage, loadPastedImageFile, preparePastedHtml } from "@/lib/pasted-images";
 import { richImageError } from "@/lib/rich-image";
 import { BfActionMenu } from "./bifrost/BfActionMenu";
 
@@ -92,10 +92,15 @@ function revokeObjectUrl(url: string) {
   if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
 }
 
-function replaceEditorImageSource(editor: Editor, previousSource: string, source: string, markUnavailable = false) {
+function replaceEditorImageSource(editor: Editor, previousSource: string, source: string | null, markUnavailable = false) {
   let transaction = editor.state.tr;
   editor.state.doc.descendants((node, position) => {
     if (node.type.name !== "image" || node.attrs.src !== previousSource) return;
+    if (source === null) {
+      const start = transaction.mapping.map(position);
+      transaction.delete(start, start + node.nodeSize);
+      return;
+    }
     transaction = transaction.setNodeMarkup(position, node.type, {
       ...node.attrs,
       src: source,
@@ -321,11 +326,16 @@ export function RichEditor({
     setImageError("");
     beginImageUpload();
     try {
+      const embedded: File[] = [];
       for (const image of prepared.images) {
         const placeholder = image.placeholder;
         let displayedSource = placeholder;
         try {
           const file = await loadPastedImageFile(image);
+          if (image.extra && await duplicatesInlineImage(file, embedded)) {
+            replaceEditorImageSource(activeEditor, placeholder, null);
+            continue;
+          }
           const validationError = richImageError(file);
           if (validationError) throw new Error(validationError);
           const preview = URL.createObjectURL(file);
@@ -338,6 +348,7 @@ export function RichEditor({
           if (!MANAGED_IMAGE_REFERENCE.test(src)) throw new Error("The image upload did not return a managed attachment reference.");
           transientPasteSources.current.delete(preview);
           rememberPreview(src, preview);
+          if (/^data:image/i.test(image.source)) embedded.push(file);
           onChange(serializedManagedImageHtml(activeEditor.getHTML(), previewMap.current, transientPasteSources.current));
         } catch (uploadError) {
           // Keep the failed image at its original position, but omit its local

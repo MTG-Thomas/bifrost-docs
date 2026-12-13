@@ -541,9 +541,9 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 :is(.rich-content, .ProseMirror) aside[data-callout] > :last-child { margin-bottom: 0; }
 :is(.rich-content, .ProseMirror) mark { color: #202020; background: #ffeb80; }
 .rich-editor .ProseMirror ul[data-type="taskList"], .wiki-doc__body .rich-content ul[data-type="taskList"], .rich-content ul[data-type="taskList"] { list-style: none; padding-left: 0; }
-:is(.rich-content, .ProseMirror) li[data-type="taskItem"] { display: flex; gap: 8px; align-items: baseline; }
-:is(.rich-content, .ProseMirror) li[data-type="taskItem"] > div { flex: 1; min-width: 0; }
-:is(.rich-content, .ProseMirror) li[data-type="taskItem"] > div > p { margin: 0; }
+:is(.rich-content li[data-type="taskItem"], .ProseMirror ul[data-type="taskList"] > li) { display: flex; gap: 8px; align-items: baseline; }
+:is(.rich-content li[data-type="taskItem"], .ProseMirror ul[data-type="taskList"] > li) > div { flex: 1; min-width: 0; }
+:is(.rich-content li[data-type="taskItem"], .ProseMirror ul[data-type="taskList"] > li) > div > p { margin: 0; }
 .rich-content li[data-type="taskItem"] > label { display: none; }
 .rich-content li[data-type="taskItem"]::before { content: "☐"; }
 .rich-content li[data-type="taskItem"][data-checked="true"]::before { content: "☑"; }
