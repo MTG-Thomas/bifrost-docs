@@ -1180,6 +1180,16 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
+  it("uses the shared type library even from an organization route", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    renderApp("/org/org-1/flexible-asset-types");
+    await screen.findByRole("heading", { name: "Flexible asset types" });
+    const listing = mocks.query.mock.calls.find(([table, options]) => table === "docs-flexible-asset-types" && options.limit === 25);
+    expect(listing).toBeDefined();
+    expect(listing?.[1].where?.organization_id).toBeUndefined();
+    expect(screen.queryByRole("button", { name: /new flexible asset type/i })).toBeNull();
+  });
+
   it.each(["passwords", "flexible-asset-types"])("does not reinterpret %s lifecycle through the disabled filter", async kind => {
     renderApp(`/org/org-1/${kind}?showDisabled=1`);
     await screen.findByRole("heading", { name: kind === "passwords" ? "Passwords" : "Flexible asset types" });
