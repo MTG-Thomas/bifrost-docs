@@ -334,6 +334,8 @@ tables:
     description: Tenant document folder hierarchy.
     schema:
       columns:
+      - name: icon
+        type: string
       - name: organization_id
         type: string
       - name: source_system

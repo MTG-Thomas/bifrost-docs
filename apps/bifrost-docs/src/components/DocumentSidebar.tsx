@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
-import { Check, ChevronRight, FilePlus2, FileText, Folder, FolderInput, FolderOpen, FolderPlus, BookOpen, Lock, Pencil, RefreshCw, Search, X } from "lucide-react";
+import { Check, ChevronRight, FilePlus2, FileText, Palette, FolderInput, Star, FolderPlus, BookOpen, Lock, Pencil, RefreshCw, Search, X } from "lucide-react";
 import { tables, useWorkflowMutation } from "@/lib/data";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfActionMenu } from "@/components/bifrost/BfActionMenu";
@@ -12,9 +12,11 @@ import { documentMutationRefs } from "@/lib/editing";
 import { cn } from "@/lib/ds-utils";
 import { useDocumentIndexContext, type IndexedDocument } from "./wiki/documentIndex";
 import { useDocumentNavigationState, type DocumentNavigationState } from "./useDocumentNavigationState";
+import { DocumentShortcuts, useDocumentShortcuts } from "./wiki/DocumentShortcuts";
+import { FolderIcon, FolderIconPicker, suggestedFolderIcon } from "./wiki/FolderIcon";
 import "./DocumentSidebar.css";
 
-export type FolderRow = { id: string; name: string; parentId: string; sourceSystem?: string; restricted?: boolean };
+export type FolderRow = { id: string; name: string; parentId: string; icon?: string; sourceSystem?: string; restricted?: boolean };
 export type FolderNode = FolderRow & { children: FolderNode[] };
 type DocumentRow = IndexedDocument;
 type DraggedItem = { kind: "folder" | "document"; id: string };
@@ -58,7 +60,7 @@ function Label({ text, query }: { text: string; query: string }) {
 }
 
 type TreeContext = {
-  rows: FolderRow[]; documentsByFolder: Map<string, DocumentRow[]>; counts: Map<string, number>; query: string; expanded: Set<string>;
+  rows: FolderRow[]; documentsByFolder: Map<string, DocumentRow[]>; counts: Map<string, number>; shortcuts: ReturnType<typeof useDocumentShortcuts>; onIcon?: (id: string, icon: string) => Promise<void>; query: string; expanded: Set<string>;
   selectedId: string | null; activeDocumentId: string | null; canWrite: boolean; organizationId: string;
   onToggle: (id: string) => void; onSelect: (id: string | null) => void; onOpenDocument: (document: DocumentRow) => void;
   onDrop: (event: DragEvent<HTMLElement>, parentId: string) => void; onRename: (node: FolderRow, name: string) => Promise<void>; onRequestMove: (target: MoveTarget) => void;
@@ -67,7 +69,7 @@ type TreeContext = {
 function DocumentItem({ document, depth, ctx }: { document: DocumentRow; depth: number; ctx: TreeContext }) {
   const current = ctx.activeDocumentId === document.id;
   return <li className="wiki-tree__item">
-    <div className={cn("wiki-tree__row", current && "is-current")} style={{ paddingLeft: depth * INDENT + 26 }}>
+    <div className={cn("wiki-tree__row", current && "is-current")} style={{ paddingLeft: `min(36%, ${depth * INDENT + 26}px)` }}>
       <Link to={docPath(document.id, ctx.organizationId)} draggable={ctx.canWrite} onDragStart={(event) => beginDrag(event, { kind: "document", id: document.id })}
         onClick={(event) => { event.preventDefault(); ctx.onOpenDocument(document); }} aria-current={current ? "page" : undefined} role="button" aria-label={document.name} className="wiki-tree__link">
         <FileText className="wiki-tree__icon" aria-hidden="true" />
@@ -75,7 +77,21 @@ function DocumentItem({ document, depth, ctx }: { document: DocumentRow; depth: 
         {document.status === "draft" && <span className="wiki-tree__tag">Draft</span>}
         {document.restricted && <Lock className="wiki-tree__lock" aria-label="Restricted" />}
       </Link>
-      {ctx.canWrite && <span className="wiki-tree__actions"><BfActionMenu label={`Actions for ${document.name}`} items={[{ value: "move", label: "Move to folder…", icon: <FolderInput size={14} /> }]} onSelect={() => ctx.onRequestMove({ kind: "document", document })} /></span>}
+      {!ctx.canWrite && ctx.shortcuts.enabled && <span className="wiki-tree__actions">
+        <button type="button" className="wiki-tree__star" aria-pressed={ctx.shortcuts.ids.has(document.id)}
+          aria-label={`Favorite ${document.name}`} onClick={() => ctx.shortcuts.toggle(document.id)}>
+          <Star size={15} aria-hidden="true" fill={ctx.shortcuts.ids.has(document.id) ? "currentColor" : "none"} />
+        </button>
+      </span>}
+      {ctx.canWrite && <span className="wiki-tree__actions">
+        <BfActionMenu label={`Actions for ${document.name}`} items={[
+          ...(ctx.shortcuts.enabled ? [{ value: "favorite", label: ctx.shortcuts.ids.has(document.id) ? "Remove from favorites" : "Add to favorites", icon: <Star size={14} /> }] : []),
+          { value: "move", label: "Move to folder…", icon: <FolderInput size={14} /> },
+        ]} onSelect={value => {
+          if (value === "favorite") ctx.shortcuts.toggle(document.id);
+          else if (ctx.canWrite) ctx.onRequestMove({ kind: "document", document });
+        }} />
+      </span>}
     </div>
   </li>;
 }
@@ -93,14 +109,16 @@ function FolderItem({ node, depth, ctx, ancestorMatched = false }: { node: Folde
   const expandable = node.children.length > 0 || ownDocuments.length > 0;
   const selected = ctx.selectedId === node.id;
   const total = ctx.counts.get(node.id) ?? 0;
+  const [choosingIcon, setChoosingIcon] = useState(false);
   async function saveName() { if (!name.trim()) { setError("Folder name is required."); return; } setBusy(true); setError(""); try { await ctx.onRename(node, name.trim()); setEditing(false); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }
   const menu: Array<{ value: string; label: string; icon?: ReactNode }> = [
     { value: "new", label: "New document here", icon: <FilePlus2 size={14} /> },
+    ...(ctx.onIcon ? [{ value: "icon", label: "Change folder icon", icon: <Palette size={14} /> }] : []),
     { value: "rename", label: "Rename folder", icon: <Pencil size={14} /> },
     { value: "move", label: "Move folder…", icon: <FolderInput size={14} /> },
   ];
   return <li className="wiki-tree__item">
-    <div className={cn("wiki-tree__row", selected && "is-current")} data-drop-active={dropActive || undefined} style={{ paddingLeft: depth * INDENT + 4 }}
+    <div className={cn("wiki-tree__row", selected && "is-current")} data-drop-active={dropActive || undefined} style={{ paddingLeft: `min(32%, ${depth * INDENT + 4}px)` }}
       onDragOver={(event) => { if (ctx.canWrite && Array.from(event.dataTransfer.types || []).includes(DRAG_TYPE)) { event.preventDefault(); setDropActive(true); } }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropActive(false); }}
       onDrop={(event) => { setDropActive(false); ctx.onDrop(event, node.id); }}>
@@ -108,18 +126,26 @@ function FolderItem({ node, depth, ctx, ancestorMatched = false }: { node: Folde
         <ChevronRight size={14} aria-hidden="true" className={cn("wiki-tree__chevron", open && "is-open")} />
       </button> : <span className="wiki-tree__toggle" aria-hidden="true" />}
       <button type="button" className="wiki-tree__link" draggable={ctx.canWrite} onDragStart={(event) => beginDrag(event, { kind: "folder", id: node.id })} aria-current={selected ? "true" : undefined} onClick={() => ctx.onSelect(node.id)} title={node.name}>
-        {open && expandable ? <FolderOpen className="wiki-tree__icon wiki-tree__icon--folder" aria-hidden="true" /> : <Folder className="wiki-tree__icon wiki-tree__icon--folder" aria-hidden="true" />}
+        <FolderIcon icon={node.icon || (depth === 0 ? suggestedFolderIcon(node.name) : undefined)} open={open && expandable} />
         <Label text={node.name} query={query} />
         {node.restricted && <Lock className="wiki-tree__lock" aria-label="Restricted" />}
-        {total > 0 && <span className="wiki-tree__count" aria-label={`${total} documents`}>{total}</span>}
+        {total > 0 && <span className="sr-only">{total} documents</span>}
       </button>
       {ctx.canWrite && <span className="wiki-tree__actions"><BfActionMenu label={`Actions for ${node.name}`} items={menu} onSelect={(value) => {
         setError("");
-        if (value === "rename") setEditing(true);
+        if (value === "icon") setChoosingIcon(current => !current);
+        else if (value === "rename") setEditing(true);
         else if (value === "move") ctx.onRequestMove({ kind: "folder", node });
         else if (value === "new") window.dispatchEvent(new CustomEvent("bifrost-docs:new-document", { detail: { folderId: node.id } }));
       }} /></span>}
     </div>
+    {choosingIcon && ctx.onIcon && <FolderIconPicker value={node.icon} busy={busy} onClose={() => setChoosingIcon(false)}
+      onPick={async icon => {
+        setBusy(true); setError("");
+        try { await ctx.onIcon?.(node.id, icon); setChoosingIcon(false); }
+        catch (failure) { setError(errorText(failure)); }
+        finally { setBusy(false); }
+      }} />}
     {editing && <form className="wiki-tree__inline" style={{ marginLeft: depth * INDENT + 26 }} onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
       <input aria-label={`Rename ${node.name}`} value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setName(node.name); setEditing(false); } }} autoFocus disabled={busy} />
       <BfButton type="submit" variant="ghost" aria-label="Save folder name" title="Save" disabled={busy} icon={<Check size={14} />} />
@@ -161,7 +187,7 @@ function MoveDialog({ target, rows, onClose, onMoveFolder, onMoveDocument }: { t
   </BfDialog>;
 }
 
-export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, onNavigate, state }: { selectedFolderId: string | null; onSelect: (folderId: string | null) => void; canWrite?: boolean; onNavigate?: () => void; state?: DocumentNavigationState }) {
+export function DocumentSidebar({ selectedFolderId, onSelect, isAdmin = false, canWrite = false, onNavigate, state }: { selectedFolderId: string | null; onSelect: (folderId: string | null) => void; isAdmin?: boolean; canWrite?: boolean; onNavigate?: () => void; state?: DocumentNavigationState }) {
   const { pathname } = useLocation();
   const documentOpen = /\/documents\/[^/]+$/.test(pathname) && !pathname.endsWith("/documents/new");
   const scopedDocument = useMatch("/org/:orgId/documents/:id");
@@ -178,7 +204,7 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
 
   const loading = !index || (index.loading && !index.loaded);
   const error = index?.error ?? "";
-  const rows: FolderRow[] = useMemo(() => (index?.folders ?? []).map(folder => ({ id: folder.id, name: folder.name, parentId: folder.parentId, sourceSystem: folder.sourceSystem, restricted: folder.restricted })), [index?.folders]);
+  const rows: FolderRow[] = index?.folders ?? [];
   const documents = index?.documents ?? [];
   const roots = useMemo(() => buildFolderTree(rows), [rows]);
   const documentsByFolder = useMemo(() => {
@@ -191,6 +217,7 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
     const visit = (node: FolderNode): number => { const total = (documentsByFolder.get(node.id)?.length ?? 0) + node.children.reduce((sum, child) => sum + visit(child), 0); totals.set(node.id, total); return total; };
     roots.forEach(visit); return totals;
   }, [roots, documentsByFolder]);
+  const shortcuts = useDocumentShortcuts(viewerId, organizationId, documents, activeDocumentId);
   const query = filter.trim().toLowerCase();
   const visibleRoots = useMemo(() => query ? roots.filter((node) => folderMatches(node, documentsByFolder, query)) : roots, [roots, documentsByFolder, query]);
   const unfiled = (documentsByFolder.get("") ?? []).filter((document) => !query || document.name.toLowerCase().includes(query));
@@ -235,7 +262,12 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
     return () => window.removeEventListener("bifrost-docs:new-document", onNew);
   }, [navigate, organizationId, onNavigate]);
 
-  const ctx: TreeContext = { rows, documentsByFolder, counts, query, expanded, selectedId: selectedFolderId, activeDocumentId, canWrite, organizationId, onToggle: toggleFolder, onSelect, onOpenDocument: openDocument, onDrop: drop, onRename: rename, onRequestMove: setMoveTarget };
+  async function setFolderIcon(id: string, icon: string) {
+    if (!isAdmin || !canWrite || !organizationId) return;
+    await tables.update("docs-document-folders", id, { icon }, organizationId);
+    await refresh();
+  }
+  const ctx: TreeContext = { rows, documentsByFolder, counts, shortcuts, onIcon: isAdmin && canWrite ? setFolderIcon : undefined, query, expanded, selectedId: selectedFolderId, activeDocumentId, canWrite, organizationId, onToggle: toggleFolder, onSelect, onOpenDocument: openDocument, onDrop: drop, onRename: rename, onRequestMove: setMoveTarget };
   const allCurrent = !selectedFolderId && !documentOpen && !pathname.endsWith("/documents/new");
   return <aside aria-label="Document folders" className="document-sidebar wiki-tree">
     <div className="wiki-tree__header">
@@ -248,7 +280,7 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
       <label className="wiki-tree__search">
         <Search size={14} aria-hidden="true" />
         <span className="sr-only">Filter documents</span>
-        <input type="search" aria-label="Filter documents" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter by title…" disabled={!organizationId} />
+        <input type="search" aria-label="Filter documents" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter pages…" disabled={!organizationId} />
         {filter && <button type="button" aria-label="Clear filter" onClick={() => setFilter("")}><X size={13} aria-hidden="true" /></button>}
       </label>
       {adding && <form className="wiki-tree__inline wiki-tree__create" onSubmit={(event) => { event.preventDefault(); void create(); }}>
@@ -270,10 +302,12 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
         : error ? null
         : roots.length === 0 && documents.length === 0 ? <p className="wiki-tree__empty">No documents yet for {selected?.name ?? "this organization"}.</p>
         : query && !visibleRoots.length && !unfiled.length ? <p role="status" className="wiki-tree__empty">No titles match “{filter.trim()}”.</p>
-        : <ul className="wiki-tree__root">
+        : <>
+          {!query && <DocumentShortcuts shortcuts={shortcuts} onOpen={openDocument} />}
+          <ul className="wiki-tree__root">
           {visibleRoots.map((node) => <FolderItem key={node.id} node={node} depth={0} ctx={ctx} />)}
           {unfiled.map((document) => <DocumentItem key={document.id} document={document} depth={0} ctx={{ ...ctx }} />)}
-        </ul>}
+        </ul></>}
     </div>
     {rows.length > 0 && !query && <div className="wiki-tree__footer">
       <button type="button" onClick={allCollapsed ? expandAll : collapseAll}>{allCollapsed ? "Expand all" : "Collapse all"}</button>

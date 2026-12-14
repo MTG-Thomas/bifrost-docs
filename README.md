@@ -18,6 +18,12 @@ syncing until you cut over.
   control status. Saving an edit leaves the version label and review dates as entered. Use Insert video
   for a player or Set link for an ordinary link. Drafts are created by people or the agent. Restricted
   documents and folders are visible only to Docs Administrators.
+- **Document navigation.** Use a page’s menu to add it to Favorites. Readers can use
+  the star beside a page. Favorites stay in this browser for the signed-in person and
+  organization. Recently viewed lists up to five other accessible pages from the recent
+  history, excluding favorites. Docs administrators can choose **Change folder icon**
+  in the folder menu. **Auto** suggests an icon for familiar top-level folder names.
+  Choose **Folder** for a plain folder. Saved icons are shared across the organization.
 - **Passwords.** Usernames, URLs, notes and password values are stored encrypted, as are
   one-time-password seeds. People reveal or copy a value, or the current TOTP code, through an
   audited workflow. The list offers inline copy-username, copy-password, copy-code and

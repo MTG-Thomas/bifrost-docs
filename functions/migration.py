@@ -2588,6 +2588,8 @@ async def _process_resource(
         if spec.name == "documents":
             # Review details belong to Docs even when IT Glue refreshes the body.
             domain_row.update({key: destination_data[key] for key in METADATA_FIELDS if key in destination_data})
+        if spec.name == "document_folders" and "icon" in destination_data:
+            domain_row["icon"] = destination_data["icon"]
         await tables.upsert(spec.table, destination_id, domain_row)
 
         await _sync_resource_children(
