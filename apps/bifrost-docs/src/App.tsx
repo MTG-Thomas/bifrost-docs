@@ -1161,7 +1161,8 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
       {!record.row.archived && record.row.status === "published" ? <span className="wiki-doc__flag">Published</span> : null}
       {!record.row.archived && record.row.status === "draft" ? <span className="wiki-doc__flag wiki-doc__flag--draft">Draft</span> : null}
       {record.row.archived ? <span className="wiki-doc__flag wiki-doc__flag--archived">Archived</span> : null}
-    </div><DocumentDetails row={record.row} /></>}
+    </div></>}
+    details={<DocumentDetails row={record.row} />}
     notices={<>{isNativeDraft && !mayPublish && <div className="wiki-doc__notice"><BfAlert tone="info" title="Publishing requires Bifrost Docs Editor access">An Editor or Administrator can publish this draft.</BfAlert></div>}{actionError && <div className="wiki-doc__notice"><BfAlert tone="danger" title="Document action failed">{actionError}</BfAlert></div>}</>}
     body={!documentContent ? <p className="muted">This document has no content yet.</p> : looksLikeHtml(documentContent) ? <RichContent key={`${viewerId}:${record.row.id}`} html={documentContent} title={documentName} organizationId={parentOrganizationId} onHeadings={setOutline} /> : <DocumentBody content={documentContent} />}
     outline={outline}

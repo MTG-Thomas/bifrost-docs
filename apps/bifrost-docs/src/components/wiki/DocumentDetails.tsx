@@ -38,7 +38,9 @@ export function DocumentDetails({ row }: { row: Row }) {
   return <dl className="document-details__summary">{visible.map(([key, label]) => {
     const value = values[key];
     const date = key.endsWith("_at") ? new Date(value + "T00:00:00Z") : null;
-    return <div key={key}><dt>{label}</dt><dd>{date && Number.isFinite(date.getTime())
+    return <div key={key}><dt>{label}</dt><dd>{key === "owner" && <span aria-hidden="true" className="document-details__initials">
+        {value.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase()}
+      </span>}{date && Number.isFinite(date.getTime())
       ? <time dateTime={value}>{date.toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" })}</time>
       : value}</dd></div>;
   })}</dl>;

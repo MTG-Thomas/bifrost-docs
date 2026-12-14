@@ -508,7 +508,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.get.mockResolvedValue({ ...draft, data: { ...draft.data, version_label: "3.2", owner: "Ops", last_reviewed_at: "2026-10-01" } });
     renderApp("/org/org-1/documents/document-1");
     expect(await screen.findByText("3.2")).toBeVisible();
-    expect(screen.getByText("Ops")).toBeVisible();
+    expect(within(screen.getByRole("complementary", { name: "Document details" })).getByText("Ops")).toBeVisible();
     expect(document.querySelector('time[datetime="2026-10-01"]')).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Owner"), { target: { value: "" } });
