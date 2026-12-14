@@ -11,8 +11,19 @@ syncing until you cut over.
 ## What is included
 
 - **Documents.** A wiki with nested folders, an outline, a rich editor, inline images,
-  attachments and related items. Drafts are created by people or the agent. Restricted
+  attachments and related items. SOPs support checklists, callouts, highlights, text colors,
+  four heading levels and embedded YouTube and Microsoft Stream videos. Expand Document
+  details to record a version label, owner, last review date and next review date. The
+  owner is a person or team name and does not grant access. Publishing and archiving
+  control status. Saving an edit leaves the version label and review dates as entered. Use Insert video
+  for a player or Set link for an ordinary link. Drafts are created by people or the agent. Restricted
   documents and folders are visible only to Docs Administrators.
+- **Document navigation.** Use a page’s menu to add it to Favorites. Readers can use
+  the star beside a page. Favorites stay in this browser for the signed-in person and
+  organization. Recently viewed lists up to five other accessible pages from the recent
+  history, excluding favorites. Docs administrators can choose **Change folder icon**
+  in the folder menu. **Auto** suggests an icon for familiar top-level folder names.
+  Choose **Folder** for a plain folder. Saved icons are shared across the organization.
 - **Passwords.** Usernames, URLs, notes and password values are stored encrypted, as are
   one-time-password seeds. People reveal or copy a value, or the current TOTP code, through an
   audited workflow. The list offers inline copy-username, copy-password, copy-code and
@@ -22,8 +33,12 @@ syncing until you cut over.
 - **Live domain and certificate checks.** A daily job, plus a "Check now" button, checks TLS,
   registration (RDAP), DNS snapshots and change history, and website reachability. Results
   feed a health board and an organization home-page tile.
-- **Custom assets.** You define asset types and their fields, the same model as IT Glue
-  flexible assets.
+- **Custom assets.** Provider administrators define types once in Settings → Custom asset
+  types. Start blank, use a Firewall or Network switch template, or import a
+  [JSON definition](docs/ASSET_TYPE_TEMPLATES_SCOPE.md). Each organization keeps its own records and access grants.
+- **Record sync.** A provider workflow can [sync batches of up to 100 records](docs/RECORD_UPSERT_SCOPE.md)
+  by source system and external ID. Configuration and custom asset edits keep the previous version in History.
+  The audit trail shows who changed which fields and the source of the change.
 - **Organization home pages.** Each organization has a dashboard of tiles. Other Solutions,
   workflows and agents can publish their own tiles; see [docs/DASH_TILES.md](docs/DASH_TILES.md).
 - **Search and agents.** Catalog search works across record types. The **Bifrost

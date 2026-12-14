@@ -7,6 +7,9 @@ from typing import Any
 from bifrost import UserError, context, tables, workflow
 
 from modules import docs_access, revisions
+from functions import record_writes
+from modules.asset_traits import public_trait_keys
+from modules.document_metadata import METADATA_FIELDS, normalize as normalize_document_metadata
 
 EDITABLE_KINDS = ("configurations", "locations", "domains", "ssl-certificates", "flexible-assets", "passwords")
 _MAX_TEXT = 100_000
@@ -80,10 +83,10 @@ async def docs_update_record(kind: str, record_id: str, values: dict[str, Any]) 
     if kind not in EDITABLE_KINDS:
         raise UserError("This kind of record is edited elsewhere")
     row_id, data, org_id = await _authorized_record(kind, record_id, write=True)
+    if kind in record_writes.KINDS:
+        result = await record_writes._write(kind, org_id, row_id, values)
+        return {"record_id": row_id, "changed": result["changed"]}
     changes = _clean(kind, dict(values or {}))
-    new_type = changes.get("flexible_asset_type_id")
-    if kind == "flexible-assets" and new_type and new_type != data.get("flexible_asset_type_id"):
-        await docs_access.require_type(org_id, "flexible-assets", str(new_type))
     changed = revisions.changed_fields(kind, data, {**data, **changes})
     if not changed:
         return {"record_id": row_id, "changed": []}
@@ -98,20 +101,32 @@ async def docs_update_record(kind: str, record_id: str, values: dict[str, Any]) 
 async def docs_list_revisions(kind: str, record_id: str) -> dict[str, Any]:
     row_id, data, org_id = await _authorized_record(kind, record_id, write=False)
     rows = await revisions.history(row_id, org_id)
+    keys = await public_trait_keys(data["flexible_asset_type_id"]) if kind == "flexible-assets" else set()
+
+    def visible(values):
+        result = revisions.public_values(kind, values)
+        if kind == "flexible-assets":
+            traits = values.get("traits")
+            result["traits"] = {k: v for k, v in traits.items() if k in keys} if isinstance(traits, dict) else {}
+        return result
+
     items = []
     newer = revisions.snapshot(kind, data)  # each revision is compared with the state that replaced it
     for revision_id, revision in rows:
         values = revision.get("values") if isinstance(revision.get("values"), dict) else {}
+        if revision.get("kind") != kind or (kind == "flexible-assets" and
+                values.get("flexible_asset_type_id") != data.get("flexible_asset_type_id")):
+            continue
         items.append({
             "id": revision_id,
             "created_at": revision.get("created_at"),
             "actor_name": revision.get("actor_name"),
             "action": revision.get("action") or "edit",
-            "changed": revisions.changed_fields(kind, values, newer),
-            "values": revisions.public_values(kind, values),
+            "changed": [] if revision.get("action") == "create" else revisions.changed_fields(kind, values, newer),
+            "values": visible(values),
         })
         newer = values
-    return {"kind": kind, "record_id": row_id, "current": revisions.public_values(kind, revisions.snapshot(kind, data)), "revisions": items}
+    return {"kind": kind, "record_id": row_id, "current": visible(revisions.snapshot(kind, data)), "revisions": items}
 
 
 @workflow(name="docs_restore_revision", description="Restore a document or record to an earlier revision (the current state is kept as a new revision).", category="Bifrost Docs")
@@ -127,6 +142,20 @@ async def docs_restore_revision(revision_id: str) -> dict[str, Any]:
     values = revision.get("values") if isinstance(revision.get("values"), dict) else {}
     _, fields = revisions.tracked(kind)
     restored = {field: values.get(field) for field in fields if field in values}
+    if kind in record_writes.KINDS:
+        if kind == "flexible-assets" and restored.get("traits", {}) is None:
+            restored["traits"] = {}
+        result = await record_writes._write(kind, org_id, row_id, restored, action="restore")
+        return {"record_id": row_id, "changed": result["changed"]}
+    if kind == "documents":
+        # Revisions are durable data. Validate their optional metadata again
+        # before restoring so malformed historical rows cannot bypass the same
+        # constraints enforced by document edit workflows.
+        restored.update(normalize_document_metadata({
+            field: "" if restored[field] is None else restored[field]
+            for field in METADATA_FIELDS
+            if field in restored
+        }))
     if kind == "documents" and restored.get("folder_id") and restored["folder_id"] != data.get("folder_id"):
         folder = await tables.get("docs-document-folders", str(restored["folder_id"]))
         if folder is None or (not docs_access.is_unrestricted(_data(folder)) and not await docs_access.caller_is_docs_admin()):

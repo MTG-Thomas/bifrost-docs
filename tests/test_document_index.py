@@ -50,7 +50,7 @@ def _context(org_id: str, provider: bool):
 def _fixture() -> _Tables:
     return _Tables({
         "docs-document-folders": [
-            {"id": "f1", "data": {"organization_id": "org-a", "name": "Network", "parent_id": "", "source_system": "itglue", "restricted": False, "raw": {"huge": "x" * 1000}}},
+            {"id": "f1", "data": {"organization_id": "org-a", "name": "Network", "icon": "Network", "parent_id": "", "source_system": "itglue", "restricted": False, "raw": {"huge": "x" * 1000}}},
             {"id": "f2", "data": {"organization_id": "org-b", "name": "Other tenant", "parent_id": "", "restricted": False}},
         ],
         "docs-documents": [
@@ -69,6 +69,7 @@ def test_index_returns_titles_only_for_the_callers_own_organization(monkeypatch)
     result = asyncio.run(catalog.docs_document_index())
 
     assert result["organization_id"] == "org-a"
+    assert result["folders"][0]["icon"] == "Network"
     assert [folder["id"] for folder in result["folders"]] == ["f1"]
     assert [document["id"] for document in result["documents"]] == ["d1"]
     first = result["documents"][0]

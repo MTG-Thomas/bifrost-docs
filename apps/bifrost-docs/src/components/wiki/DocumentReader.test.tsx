@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReaderHeading } from "@/lib/document-html";
@@ -93,6 +93,43 @@ describe("DocumentReaderLayout", () => {
   function layout(outline: ReaderHeading[] = headings) {
     return <MemoryRouter><DocumentReaderLayout topbar={<span>Topbar</span>} header={<h1>Title</h1>} notices={<p>Notice</p>} body={<Targets />} outline={outline} supporting={<section><h2>Attachments</h2></section>} /></MemoryRouter>;
   }
+
+  it("collapses and reopens the whole panel without replacing its contents", () => {
+    render(layout());
+    act(() => resizes[0]([{ target: document.body, isIntersecting: false, contentRect: { width: 1100 } }]));
+    const panel = screen.getByRole("complementary", { name: "Document details" });
+    expect(within(panel).getByRole("navigation", { name: "Document sections" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse document details" }));
+    expect(panel).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show document details" }));
+    expect(screen.getByRole("complementary")).toBe(panel);
+    expect(panel).toBeVisible();
+  });
+
+  it("opens the mobile drawer and retains its controls on dismissal and resize", async () => {
+    let change = () => {};
+    let matches = true;
+    vi.stubGlobal("matchMedia", () => ({
+      get matches() { return matches; }, addEventListener: (_: string, fn: () => void) => { change = fn; }, removeEventListener: vi.fn(),
+    }));
+    render(layout());
+    const trigger = screen.getByRole("button", { name: "Show document details" });
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Document details" });
+    const attachments = within(dialog).getByRole("heading", { name: "Attachments" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(attachments).not.toBeVisible();
+    fireEvent.click(trigger);
+    expect(within(await screen.findByRole("dialog")).getByText("Attachments")).toBe(attachments);
+    matches = false;
+    act(() => {
+      change();
+      resizes[0]([{ target: document.body, isIntersecting: false, contentRect: { width: 1200 } }]);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(screen.getByRole("complementary")).getByText("Attachments")).toBe(attachments);
+  });
 
   it("uses the 1440px window fallback before a width is measured", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1500 });

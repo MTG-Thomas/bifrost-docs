@@ -39,6 +39,7 @@ from typing import Any
 from bifrost import UserError, context, files, organizations, tables, workflow, workflows
 
 from modules import docs_access
+from modules.document_metadata import METADATA_FIELDS
 from modules import runbook_html as rb
 from modules.docs_secrets import decrypt_with, load_keyring
 from modules.managed_files import complete_signed_upload
@@ -81,9 +82,9 @@ _IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "
 _SOURCE = ["source_system", "source_id", "source_url", "source_updated_at"]
 KINDS: dict[str, dict[str, Any]] = {
     "documents": {"table": "docs-documents", "type_key": "documents", "restricted": True,
-                  "columns": ["id", "organization_id", "name", "folder_id", "status", "visibility", "archived", "restricted", "published_at", *_SOURCE, "content"]},
+                  "columns": ["id", "organization_id", "name", "folder_id", "status", "visibility", "archived", "restricted", "published_at", *METADATA_FIELDS, *_SOURCE, "content"]},
     "document_folders": {"table": "docs-document-folders", "type_key": "documents", "restricted": True,
-                         "columns": ["id", "organization_id", "name", "parent_id", "restricted", "source_system", "source_id"]},
+                         "columns": ["id", "organization_id", "name", "parent_id", "icon", "restricted", "source_system", "source_id"]},
     "configurations": {"table": "docs-configurations", "type_key": "configurations", "restricted": False,
                        "columns": ["id", "organization_id", "name", "hostname", "configuration_type_name", "configuration_status_name", "manufacturer_name", "model_name", "serial_number", "asset_tag", "ip_address", "primary_ip", "mac_address", "installed_at", "purchased_at", "warranty_expires_at", "is_enabled", "archived", "interfaces", "notes", "source_system", "source_id", "source_updated_at"]},
     "locations": {"table": "docs-locations", "type_key": "locations", "restricted": False,
@@ -706,6 +707,7 @@ def _runbook_entry(kind: str, row: Any, row_id: str, data: dict[str, Any], org: 
         name = rb.text(data.get("name")) or "Untitled document"
         anchor = rb.anchor(org["id"], "doc", row_id)
         return {"sort": [0 if folder else 1, folder.casefold(), name.casefold(), row_id], "folder": folder, "name": name,
+                **{key: data.get(key) for key in METADATA_FIELDS},
                 "anchor": anchor, "updated": data.get("source_updated_at") or data.get("updated_at") or getattr(row, "updated_at", None),
                 "body": rb.rich_or_text(data.get("content"), images, id_prefix=f"{anchor}-")}
     if kind == "flexible_assets":

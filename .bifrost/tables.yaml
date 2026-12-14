@@ -243,6 +243,14 @@ tables:
         type: string
       - name: source_refs
         type: json
+      - name: version_label
+        type: string
+      - name: owner
+        type: string
+      - name: last_reviewed_at
+        type: string
+      - name: next_review_at
+        type: string
       - name: published_at
         type: datetime
       - name: archived
@@ -326,6 +334,8 @@ tables:
     description: Tenant document folder hierarchy.
     schema:
       columns:
+      - name: icon
+        type: string
       - name: organization_id
         type: string
       - name: source_system
@@ -591,6 +601,8 @@ tables:
     description: Tenant configuration assets including interface metadata.
     schema:
       columns:
+      - name: docs_write_id
+        type: string
       - name: warranty_expires_at
         type: datetime
       - name: purchased_at
@@ -1335,6 +1347,8 @@ tables:
     description: IT Glue flexible asset type and field definitions.
     schema:
       columns:
+      - name: docs_write_id
+        type: string
       - name: active
         type: bool
       - name: organization_id
@@ -1396,6 +1410,8 @@ tables:
     description: Tenant flexible assets with source traits retained as JSON.
     schema:
       columns:
+      - name: docs_write_id
+        type: string
       - name: is_enabled
         type: bool
       - name: organization_id
@@ -2632,5 +2648,29 @@ tables:
       - create
       - update
       - delete
+      when:
+        user: is_platform_admin
+  8d765f90-b828-4f5d-9b27-f9e721e07ee8:
+    id: 8d765f90-b828-4f5d-9b27-f9e721e07ee8
+    name: docs-record-writes
+    description: Private per-record locks and pending history writes.
+    schema:
+      columns:
+      - name: organization_id
+        type: string
+      - name: purpose
+        type: string
+      - name: kind
+        type: string
+      - name: record_id
+        type: string
+      - name: created_at
+        type: datetime
+      - name: payload
+        type: json
+    policies:
+    - name: platform_admin_bypass
+      description: Platform administrators may recover interrupted writes.
+      actions: [read, create, update, delete]
       when:
         user: is_platform_admin

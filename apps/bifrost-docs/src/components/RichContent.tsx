@@ -3,6 +3,7 @@ import { files } from "bifrost";
 import { Loader2 } from "lucide-react";
 import { tables } from "@/lib/data";
 import { normalizeDocumentHtml, type ReaderHeading } from "@/lib/document-html";
+import { renderVideoEmbeds } from "@/lib/video-embed";
 import { splitDocumentContent, type DocumentHeading } from "@/lib/document-content";
 
 /*
@@ -56,6 +57,9 @@ export function RichContent({ html, organizationId, title = "", onHeadings }: { 
       const clean = purifierModule.default.sanitize(html, { FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "link", "meta"], ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|bifrost-attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i });
       const template = document.createElement("template");
       template.innerHTML = clean;
+      // Only anchors inserted with the editor's explicit marker become a
+      // player. Every other link remains a normal, safe link in the reader.
+      renderVideoEmbeds(template.content);
       template.content.querySelectorAll("img").forEach((image) => {
         const source = [image.getAttribute("src"), image.getAttribute("data-src")].find((value) => value?.startsWith("bifrost-attachment:"));
         if (!source) return;

@@ -30,6 +30,7 @@ import { DocumentBreadcrumbs, DocumentReaderLayout, relativeTime } from "./compo
 import { type ReaderHeading } from "./lib/document-html";
 import { FolderOverview } from "./components/wiki/FolderOverview";
 import { LinkedTraitValue, PropertySection, RecordCrumbs, RecordLayout, safeHref, type PropertyRow } from "./components/records/RecordSheet";
+import { DocumentDetails, useDocumentDetails } from "./components/wiki/DocumentDetails";
 import { DocumentEditorShell } from "./components/wiki/DocumentEditorShell";
 import { useMediaQuery } from "./lib/use-media-query";
 import { useDocsSettings } from "./lib/docs-settings";
@@ -304,23 +305,25 @@ function DocumentEditMode({ row, onClose, onSaved }: { row: Row; onClose: () => 
   const [values, setValues] = useState(initial); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
   const updateDocument = useWorkflowMutation(documentMutationRefs.update);
+  const [imageBusy, setImageBusy] = useState(false);
   const uploadImage = useImageUploader(organizationId, row.id, Boolean(row.restricted));
   const warning = sourceSyncWarning(row.source_system);
-  const dirty = values.title !== initial.title || values.content !== initial.content || values.folderId !== initial.folderId;
+  const details = useDocumentDetails(row);
+  const dirty = details.dirty || values.title !== initial.title || values.content !== initial.content || values.folderId !== initial.folderId;
   async function save() {
     if (!values.title.trim()) { setError("A title is required."); return; }
     if (!dirty) { onClose(); return; }
     setSaving(true); setError("");
     try {
-      const payload = { document_id: row.id, title: values.title.trim(), content: values.content, folder_id: values.folderId.trim() || null };
+      const payload = { ...details.payload, document_id: row.id, title: values.title.trim(), content: values.content, folder_id: values.folderId.trim() || null };
       if (String(row.source_system) === "bifrost" && String(row.status) === "draft") await updateDraft.mutate(payload); else await updateDocument.mutate(payload);
       onSaved(); onClose();
     } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this document." : errorText(saveError)); setSaving(false); }
   }
-  return <DocumentEditorShell heading="Editing" title={values.title} onTitleChange={title => setValues(current => ({ ...current, title }))} dirty={dirty} saving={saving} saveLabel="Save" onSave={() => void save()} onCancel={onClose}
+  return <DocumentEditorShell imageBusy={imageBusy} heading="Editing" title={values.title} onTitleChange={title => setValues(current => ({ ...current, title }))} dirty={dirty} saving={saving} saveLabel="Save" onSave={() => void save()} onCancel={onClose}
     notices={<>{warning && <BfAlert tone="warning" title="Synced from IT Glue">{warning}</BfAlert>}{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</>}
-    properties={<DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={folderId => setValues(current => ({ ...current, folderId }))} label="Folder" />}
-    editor={<RichEditor label="Document content" organizationId={organizationId} value={values.content} onChange={content => setValues(current => ({ ...current, content }))} onImageUpload={uploadImage} />} />;
+    properties={<><DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={folderId => setValues(current => ({ ...current, folderId }))} label="Folder" />{details.editor}</>}
+    editor={<RichEditor onImageBusyChange={setImageBusy} label="Document content" organizationId={organizationId} value={values.content} onChange={content => setValues(current => ({ ...current, content }))} onImageUpload={uploadImage} />} />;
 }
 function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; row: Row; onClose: () => void; onSaved: () => void }) {
   const [values, setValues] = useState(() => initialValues(row)); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
@@ -339,6 +342,8 @@ function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; r
 }
 function CreateRecordDialog({ entry, initialAssetTypeId = "", onClose, onCreated }: { entry: CatalogEntry; initialAssetTypeId?: string; onClose: () => void; onCreated: (id: string) => void }) {
   const target = useCreationOrganization(); const { orgId: scopedCreationOrg } = useParams<{ orgId: string }>(); const creationOrganizationId = scopedCreationOrg || target.organizationId; const [values, setValues] = useState<EditValues>(() => ({ ...initialValues({ id: "" }), type: initialAssetTypeId })); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
+  const createRecord = useWorkflowMutation<{ record_id: string }>("functions/record_writes.py::docs_create_record");
+  const [requestId] = useState(() => crypto.randomUUID());
   async function create() {
     if (!values.name.trim()) { setError("A name is required."); return; }
     if (entry.kind === "flexible-assets" && !values.type.trim()) { setError("A flexible asset type is required."); return; }
@@ -346,6 +351,15 @@ function CreateRecordDialog({ entry, initialAssetTypeId = "", onClose, onCreated
     if (!creationOrganizationId) { setError("Choose a Bifrost organization for this record."); return; }
     setSaving(true); setError("");
     try {
+      if (entry.kind === "configurations" || entry.kind === "flexible-assets") {
+        const result = await createRecord.mutate({
+          kind: entry.kind, organization_id: creationOrganizationId, request_id: requestId,
+          values: editablePayload(entry, values),
+        });
+        if (!result?.record_id) throw new Error("Record creation was not confirmed. Retry to check its status.");
+        onCreated(result.record_id);
+        return;
+      }
       const record = await tables.insert(entry.table, { organization_id: creationOrganizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), archived: false, restricted: false, ...editablePayload(entry, values) });
       onCreated(record.id);
     } catch (createError) { setError(isDenied(createError) ? "Your Bifrost role cannot create this record type." : errorText(createError)); } finally { setSaving(false); }
@@ -353,6 +367,7 @@ function CreateRecordDialog({ entry, initialAssetTypeId = "", onClose, onCreated
   return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`New ${lowerLabel(entry.singular)}`} description={target.selected?.name ? `Adds it to ${target.selected.name}. Attachments and related items can be added after it is created.` : "Choose the organization that should own it."} footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving || !creationOrganizationId} icon={saving ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={create}>{saving ? "Creating…" : `Create ${lowerLabel(entry.singular)}`}</BfButton></>}><div className="editor-form">{!scopedCreationOrg && <CreationOrganizationField target={target} />}<EditorFields entry={entry} values={values} organizationId={creationOrganizationId} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not create">{error}</BfAlert>}</div></BfDialog>;
 }
 function NewDocument() {
+  const details = useDocumentDetails();
   const target = useCreationOrganization();
   const { orgId } = useParams<{ orgId: string }>();
   // An org-scoped route is authoritative; the shared selection can briefly reset during a session refresh.
@@ -363,6 +378,7 @@ function NewDocument() {
   const ensureGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
   const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
   const deleteAttachment = useWorkflowMutation(attachmentWorkflowRefs.delete);
+  const [imageBusy, setImageBusy] = useState(false);
   const pendingImages = useRef(new Map<string, File>());
   const [searchParams] = useSearchParams();
   const [title, setTitle] = useState("");
@@ -400,7 +416,7 @@ function NewDocument() {
     let documentId = "";
     const uploadedAttachmentIds: string[] = [];
     try {
-      const result = await create.mutate({ organization_id: draftOrganizationId, title, content: draftContentWithoutPendingImages(content), folder_id: folderId.trim() || null });
+      const result = await create.mutate({ ...details.payload, organization_id: draftOrganizationId, title, content: draftContentWithoutPendingImages(content), folder_id: folderId.trim() || null });
       documentId = result.document_id;
       const resolvedReferences = new Map<string, string>();
       for (const [pendingReference, file] of pendingImages.current) {
@@ -417,11 +433,11 @@ function NewDocument() {
     }
   }
   const creating = create.loading || updateDraft.loading || ensureGrant.loading || registerAttachment.loading;
-  const dirty = Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim() || /<img\b/i.test(content) || folderId !== (searchParams.get("folder") ?? ""));
-  return <DocumentEditorShell heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
+  const dirty = details.dirty || Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim() || /<img\b/i.test(content) || folderId !== (searchParams.get("folder") ?? ""));
+  return <DocumentEditorShell imageBusy={imageBusy} heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
     notices={<>{!orgId && <CreationOrganizationField target={target} />}<p className="wiki-editor__note">Drafts stay inside {target.selected?.name || "the selected organization"} until a Bifrost Docs Administrator publishes them.</p>{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}</>}
-    properties={<DocumentFolderField organizationId={draftOrganizationId} value={folderId} onValueChange={setFolderId} label="Folder" />}
-    editor={<RichEditor label="Document content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={draftOrganizationId} placeholder="Start writing, or paste from Word…" />} />;
+    properties={<><DocumentFolderField organizationId={draftOrganizationId} value={folderId} onValueChange={setFolderId} label="Folder" />{details.editor}</>}
+    editor={<RichEditor onImageBusyChange={setImageBusy} label="Document content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={draftOrganizationId} placeholder="Start writing, or paste from Word…" />} />;
 }
 
 type BulkArchiveResult = {
@@ -476,7 +492,7 @@ function SourceBadge({ row, href }: { row: Row; href: string | null }) {
   return <a className="wiki-doc__source wiki-doc__source--link" href={href} target="_blank" rel="noopener noreferrer" title="Open in IT Glue (new tab). A later change in IT Glue replaces local edits."><Cloud aria-hidden="true" />IT Glue<ExternalLink className="wiki-doc__source-external" aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span></a>;
 }
 
-function DocumentsLayout({ canWrite }: { canWrite: boolean }) {
+function DocumentsLayout({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: boolean }) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { orgId } = useParams<{ orgId: string }>();
@@ -489,7 +505,7 @@ function DocumentsLayout({ canWrite }: { canWrite: boolean }) {
     const query = next.toString();
     navigate(`/org/${encodeURIComponent(orgId ?? "")}/documents${query ? `?${query}` : ""}`);
   }
-  return <DocumentWorkspace canWrite={canWrite} selectedFolderId={folder} onSelect={orgId ? chooseFolder : undefined}><Outlet /></DocumentWorkspace>;
+  return <DocumentWorkspace isAdmin={isAdmin} canWrite={canWrite} selectedFolderId={folder} onSelect={orgId ? chooseFolder : undefined}><Outlet /></DocumentWorkspace>;
 }
 
 /**
@@ -533,7 +549,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
   const supportsVisibilityFilter = supportsEnabledState || ARCHIVABLE_KINDS.includes(kind);
   const showDisabled = supportsVisibilityFilter && ["1", "true"].includes(params.get("showDisabled") ?? "");
   const compactList = useMediaQuery("(max-width: 700px)");
-  const data = useCatalogPage(entry, search, page, scopedOrganizationId, catalogSort, catalogRefreshKey, folder, assetType, configurationType, configurationStatus, showDisabled);
+  const data = useCatalogPage(entry, search, page, kind === "flexible-asset-types" ? "" : scopedOrganizationId, catalogSort, catalogRefreshKey, folder, assetType, configurationType, configurationStatus, showDisabled);
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
@@ -552,6 +568,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
   const [bulkMoveError, setBulkMoveError] = useState("");
   const [bulkMoveNotice, setBulkMoveNotice] = useState("");
   const [bulkMoving, setBulkMoving] = useState(false);
+  const bulkUpdateRecord = useWorkflowMutation(REVISION_WORKFLOWS.update);
   const bulkArchive = useWorkflowMutation<BulkArchiveResult>(documentMutationRefs.bulkArchive);
   const updateDocument = useWorkflowMutation(documentMutationRefs.update);
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
@@ -672,7 +689,10 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
     if (!selectedDocumentIds.length || bulkToggling) return;
     if (selectedDocumentIds.length > 100) { setBulkToggleError("Select at most 100 records at a time."); return; }
     setBulkToggling(true); setBulkToggleError("");
-    const results = await Promise.allSettled(selectedDocumentIds.map((id) => tables.update(entry.table, id, { is_enabled: bulkToggleEnabled })));
+    const results = await Promise.allSettled(selectedDocumentIds.map((id) =>
+      kind === "configurations" || kind === "flexible-assets"
+        ? bulkUpdateRecord.mutate({ kind, record_id: id, values: { is_enabled: bulkToggleEnabled } })
+        : tables.update(entry.table, id, { is_enabled: bulkToggleEnabled })));
     const succeeded = results.filter((result) => result.status === "fulfilled").length;
     const failed = results.length - succeeded;
     if (failed) setBulkToggleError(`${failed} record${failed === 1 ? " could" : "s could"} not be ${bulkToggleEnabled ? "enabled" : "disabled"}. ${succeeded ? `${succeeded} record${succeeded === 1 ? " was" : "s were"} updated.` : ""}`);
@@ -700,7 +720,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
   const newDocumentPath = `${scopedOrganizationId ? `/org/${encodeURIComponent(scopedOrganizationId)}/documents/new` : "/documents/new"}${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`;
   const showsTable = !(kind === "flexible-assets" && !assetType && !search.trim()) && !(siteTypeKey && siteView === "overview");
   const page_ = <div className={`docs-page${showsTable ? " docs-page--table" : ""}${wikiIndex ? " wiki-index" : ""}${kind === "documents" && compactList ? " doc-list--compact" : ""}`}>
-    {wikiIndex ? <FolderOverview organizationId={scopedOrganizationId} folderId={folder} total={data.loading ? undefined : data.total} actions={canWrite ? <BfButton icon={<Plus size={15} />} onClick={() => navigate(newDocumentPath)}>New document</BfButton> : undefined} /> : <section className="page-heading catalog-heading"><div>{forcedKind && !scopedOrganizationId ? <p className="section-kicker">Global view</p> : null}<h1>{isScopedRoute || forcedKind ? (kind === "flexible-assets" && assetType && assetTypeNames[assetType]) || entry.label : "Records"}</h1>{(isScopedRoute || forcedKind) && <p>{entry.description}</p>}</div><div className="page-heading__actions">{canWrite && kind !== "passwords" && <BfButton aria-label={`New ${lowerLabel(entry.singular)}`} icon={<Plus size={15} />} onClick={() => kind === "documents" ? navigate(scopedOrganizationId ? `/org/${encodeURIComponent(scopedOrganizationId)}/documents/new` : "/documents/new") : setCreateOpen(true)}><span className="catalog-create-label">New {lowerLabel(entry.singular)}</span><span className="catalog-create-short">New</span></BfButton>}</div></section>}
+    {wikiIndex ? <FolderOverview organizationId={scopedOrganizationId} folderId={folder} total={data.loading ? undefined : data.total} actions={canWrite ? <BfButton icon={<Plus size={15} />} onClick={() => navigate(newDocumentPath)}>New document</BfButton> : undefined} /> : <section className="page-heading catalog-heading"><div>{forcedKind && !scopedOrganizationId ? <p className="section-kicker">Global view</p> : null}<h1>{isScopedRoute || forcedKind ? (kind === "flexible-assets" && assetType && assetTypeNames[assetType]) || entry.label : "Records"}</h1>{(isScopedRoute || forcedKind) && <p>{entry.description}</p>}</div><div className="page-heading__actions">{canWrite && kind !== "passwords" && kind !== "flexible-asset-types" && <BfButton aria-label={`New ${lowerLabel(entry.singular)}`} icon={<Plus size={15} />} onClick={() => kind === "documents" ? navigate(scopedOrganizationId ? `/org/${encodeURIComponent(scopedOrganizationId)}/documents/new` : "/documents/new") : setCreateOpen(true)}><span className="catalog-create-label">New {lowerLabel(entry.singular)}</span><span className="catalog-create-short">New</span></BfButton>}</div></section>}
     <CatalogToolbar label={`Search ${lowerLabel(entry.label)}`} value={search} onValueChange={value => change({ q: value, page: 1 })} placeholder={`Search by ${entry.searchLabel}`}>
       {!isScopedRoute && !forcedKind ? <BfSelect label="Record type" value={kind} options={catalogEntries.map(item => ({ value: item.kind, label: item.label }))} onValueChange={value => { if (isCatalogKind(value)) change({ type: value, page: 1, q: "" }); }} /> : null}
       {kind === "configurations" ? <><BfSelect label="Type" options={[{ label: "All types", value: "" }, ...configurationTypeOptions]} value={configurationType ?? ""} onValueChange={value => change({ configurationType: value || null, page: 1 })} /><BfSelect label="Status" options={[{ label: "All statuses", value: "" }, ...configurationStatusOptions]} value={configurationStatus ?? ""} onValueChange={value => change({ configurationStatus: value || null, page: 1 })} /></> : null}
@@ -715,13 +735,13 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
     {bulkMoveError && <BfAlert tone="danger" title="Document move incomplete">{bulkMoveError}</BfAlert>}
     {bulkToggleNotice && <BfAlert tone="success" title="Bulk update complete">{bulkToggleNotice}</BfAlert>}
     {bulkToggleError && <BfAlert tone="danger" title="Bulk update incomplete">{bulkToggleError}</BfAlert>}
-    {canWrite && createOpen && <CreateRecordDialog entry={entry} initialAssetTypeId={assetType ?? ""} onClose={() => setCreateOpen(false)} onCreated={(id) => navigate(recordPath(kind, id, scopedOrganizationId, assetType ?? ""))} />}
+    {canWrite && kind !== "flexible-asset-types" && createOpen && <CreateRecordDialog entry={entry} initialAssetTypeId={assetType ?? ""} onClose={() => setCreateOpen(false)} onCreated={(id) => navigate(recordPath(kind, id, scopedOrganizationId, assetType ?? ""))} />}
     {canBulkArchive && <BfDialog open={bulkArchiveOpen} onOpenChange={(open) => { if (!bulkArchiving) setBulkArchiveOpen(open); }} title={`${bulkArchiveTarget ? "Archive" : "Restore"} selected ${lowerLabel(entry.label)}?`} description={kind === "documents" ? (bulkArchiveTarget ? "Archived documents leave the folder tree, search and the agent's knowledge, but keep their content, attachments and audit history. Turn on Show archived to find and restore them." : "Restored documents return to the folder tree, search and the agent's knowledge.") : (bulkArchiveTarget ? `Archived ${lowerLabel(entry.label)} are hidden from lists and counts but keep their history. Turn on Show archived to find and restore them.` : `Restored ${lowerLabel(entry.label)} return to lists and counts.`)} footer={<><BfButton variant="secondary" disabled={bulkArchiving} onClick={() => setBulkArchiveOpen(false)}>Cancel</BfButton><BfButton variant={bulkArchiveTarget ? "danger" : "primary"} disabled={bulkArchiving} onClick={archiveSelectedDocuments}>{`${bulkArchiveTarget ? "Archive" : "Restore"} ${selectedDocumentIds.length} ${lowerLabel(selectedDocumentIds.length === 1 ? entry.singular : entry.label)}`}</BfButton></>}>{selectionSourceWarning ? <p className="muted">IT Glue still owns imported records until cutover: if one changes in IT Glue, the next sync applies IT Glue's archive state.</p> : null}</BfDialog>}
     {canBulkMove && <BfDialog open={bulkMoveOpen} onOpenChange={(open) => { if (!bulkMoving) setBulkMoveOpen(open); }} title={`Move selected ${lowerLabel(entry.label)}?`} description={kind === "documents" ? "Move up to 100 documents to a folder in this organization. Drafts and published records retain their current publication state." : "Move up to 100 passwords to a folder in this organization."} footer={<><BfButton variant="secondary" disabled={bulkMoving} onClick={() => setBulkMoveOpen(false)}>Cancel</BfButton><BfButton disabled={bulkMoving || !bulkMoveFolderId} onClick={moveSelectedDocuments}>{`${bulkMoving ? "Moving" : "Move"} ${selectedDocumentIds.length} ${lowerLabel(selectedDocumentIds.length === 1 ? entry.singular : entry.label)}`}</BfButton></>}>{selectionSourceWarning && <BfAlert tone="warning" title="Source-mapped records">Moving an IT Glue record changes its Bifrost folder until the next source update overwrites mapped fields.</BfAlert>}<DocumentFolderField organizationId={scopedOrganizationId} value={bulkMoveFolderId} onValueChange={setBulkMoveFolderId} label="Destination folder" />{bulkMoveError && <BfAlert tone="danger" title={`Could not move ${lowerLabel(entry.label)}`}>{bulkMoveError}</BfAlert>}</BfDialog>}
     {canBulkToggle && <BfDialog open={bulkToggleOpen} onOpenChange={(open) => { if (!bulkToggling) setBulkToggleOpen(open); }} title={`${bulkToggleEnabled ? "Enable" : "Disable"} selected ${lowerLabel(entry.label)}?`} description={`This updates the enabled state of the selected ${lowerLabel(entry.label)}.`} footer={<><BfButton variant="secondary" disabled={bulkToggling} onClick={() => setBulkToggleOpen(false)}>Cancel</BfButton><BfButton variant={bulkToggleEnabled ? "primary" : "danger"} disabled={bulkToggling} onClick={toggleSelectedRecords}>{`${bulkToggleEnabled ? "Enable" : "Disable"} ${selectedDocumentIds.length} ${lowerLabel(entry.singular)}${selectedDocumentIds.length === 1 ? "" : "s"}`}</BfButton></>}>{selectionSourceWarning ? <BfAlert tone="warning" title="Source-mapped records">IT Glue may overwrite these changes when the source next syncs.</BfAlert> : <p className="muted">This action changes only the enabled state; password metadata is excluded.</p>}</BfDialog>}
   </div>;
   if (withinWorkspace) return page_;
-  return <DocumentWorkspace canWrite={canWrite} enabled={kind === "documents"} selectedFolderId={folder} onSelect={(folderId) => change({ folder: folderId, page: 1 })}>{page_}</DocumentWorkspace>;
+  return <DocumentWorkspace isAdmin={isAdmin} canWrite={canWrite} enabled={kind === "documents"} selectedFolderId={folder} onSelect={(folderId) => change({ folder: folderId, page: 1 })}>{page_}</DocumentWorkspace>;
 }
 
 function useImageUploader(organizationId: string, documentId: string | undefined, restricted: boolean) {
@@ -1153,9 +1173,11 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
       <SourceBadge row={record.row} href={href} />
       {updated && <span className="wiki-doc__meta-item" title={updated.exact}><Clock3 aria-hidden="true" />Updated {updated.label}</span>}
       {record.row.restricted ? <span className="wiki-doc__flag wiki-doc__flag--restricted"><Lock aria-hidden="true" />Restricted</span> : null}
-      {isNativeDraft ? <span className="wiki-doc__flag wiki-doc__flag--draft">Draft</span> : null}
+      {!record.row.archived && record.row.status === "published" ? <span className="wiki-doc__flag">Published</span> : null}
+      {!record.row.archived && record.row.status === "draft" ? <span className="wiki-doc__flag wiki-doc__flag--draft">Draft</span> : null}
       {record.row.archived ? <span className="wiki-doc__flag wiki-doc__flag--archived">Archived</span> : null}
     </div></>}
+    details={<DocumentDetails row={record.row} />}
     notices={<>{isNativeDraft && !mayPublish && <div className="wiki-doc__notice"><BfAlert tone="info" title="Publishing requires Bifrost Docs Editor access">An Editor or Administrator can publish this draft.</BfAlert></div>}{actionError && <div className="wiki-doc__notice"><BfAlert tone="danger" title="Document action failed">{actionError}</BfAlert></div>}</>}
     body={!documentContent ? <p className="muted">This document has no content yet.</p> : looksLikeHtml(documentContent) ? <RichContent key={`${viewerId}:${record.row.id}`} html={documentContent} title={documentName} organizationId={parentOrganizationId} onHeadings={setOutline} /> : <DocumentBody content={documentContent} />}
     outline={outline}
@@ -1200,5 +1222,5 @@ export default function App() {
   useEffect(() => { let active = true; authedFetch("/api/auth/me").then(async (response) => { if (!response.ok) throw new Error(`Unable to verify administrator access (${response.status}).`); return response.json() as Promise<Viewer>; }).then((value) => { if (active) setViewer(value); }).catch((error) => { if (active) setViewerError(errorText(error)); }); return () => { active = false; }; }, [authedFetch]);
   const isAdmin = Boolean(viewer?.is_superuser || viewer?.roles?.includes(ADMIN_ROLE)); const canWrite = Boolean(isAdmin || viewer?.roles?.includes(EDITOR_ROLE));
   const adminOnly = (element: React.ReactNode) => viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? element : <AdministrationAccessDenied />;
-  return <AppShell isAdmin={isAdmin} viewer={viewer}><Routes><Route path="/" element={<DashboardPage />} /><Route path="/browse" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} /><Route element={<DocumentsLayout canWrite={canWrite} />}><Route path="/documents/new" element={canWrite ? <NewDocument /> : <WriteAccessDenied />} /><Route path="/documents/:id" element={<ResourceDetail kind="documents" isAdmin={isAdmin} canWrite={canWrite} />} /><Route path="/org/:orgId/documents" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="documents" withinWorkspace />} /><Route path="/org/:orgId/documents/new" element={canWrite ? <NewDocument /> : <WriteAccessDenied />} /><Route path="/org/:orgId/documents/:id" element={<ResourceDetail kind="documents" isAdmin={isAdmin} canWrite={canWrite} />} /></Route>{catalogEntries.filter((entry) => entry.kind !== "documents").map((entry) => <Route key={entry.kind} path={`/${entry.kind}/:id`} element={<ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/org/:orgId" element={<OrgHomePage />} /><Route path="/org/:orgId/browse" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} />{catalogEntries.filter((entry) => entry.kind !== "flexible-assets" && entry.kind !== "documents").map((entry) => <Route key={`scoped-list-${entry.kind}`} path={`/org/:orgId/${entry.kind}`} element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind={entry.kind} />} />)}{catalogEntries.filter((entry) => entry.kind !== "documents").map((entry) => <Route key={`scoped-${entry.kind}`} path={`/org/:orgId/${entry.kind}/:id`} element={<ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/org/:orgId/assets" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="flexible-assets" />} /><Route path="/org/:orgId/assets/:typeId" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="flexible-assets" />} /><Route path="/org/:orgId/assets/:typeId/:id" element={<ResourceDetail kind="flexible-assets" isAdmin={isAdmin} canWrite={canWrite} />} /><Route path={ADMINISTRATION_PATH} element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <AdministrationPage /> : <AdministrationAccessDenied />} /><Route path="/migration" element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <ProviderOnly><AdminMigration /></ProviderOnly> : <AccessDenied />} /><Route path={RUNBOOK_PATH} element={<RunbookPage />} /><Route path="/org/:orgId/runbook" element={<RunbookPage />} /><Route path={EXPORTS_PATH} element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <ExportsPage /> : <AdministrationAccessDenied />} /><Route path="/audit-trail" element={adminOnly(<AuditTrailPage />)} /><Route path="/org/:orgId/audit-trail" element={adminOnly(<AuditTrailPage />)} /><Route path="/global/audit-trail" element={adminOnly(<ProviderOnly><AuditTrailPage global /></ProviderOnly>)} /><Route path="/global" element={<GlobalPage />} /><Route path="/global/:kind" element={<GlobalCatalogRoute canWrite={canWrite} isAdmin={isAdmin} />} /><Route path="/global/assets/:typeId" element={<GlobalCatalogRoute canWrite={canWrite} isAdmin={isAdmin} />} /><Route path="/organizations" element={<OrganizationsPage />} /><Route path="/settings/*" element={<ProviderOnly><SettingsRoutes isAdmin={isAdmin} isPlatformAdmin={Boolean(viewer?.is_superuser)} /></ProviderOnly>} /><Route path="/configuration-taxonomy" element={<Navigate replace to="/settings/configuration-types" />} /><Route path="/personal" element={<Navigate replace to="/settings" />} /><Route path="/personal/*" element={<Navigate replace to="/settings" />} /><Route path="/admin" element={<Navigate replace to="/settings" />} /><Route path="/admin/*" element={<Navigate replace to="/settings" />} /><Route path="*" element={<Navigate replace to="/" />} /></Routes></AppShell>;
+  return <AppShell isAdmin={isAdmin} viewer={viewer}><Routes><Route path="/" element={<DashboardPage />} /><Route path="/browse" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} /><Route element={<DocumentsLayout isAdmin={isAdmin} canWrite={canWrite} />}><Route path="/documents/new" element={canWrite ? <NewDocument /> : <WriteAccessDenied />} /><Route path="/documents/:id" element={<ResourceDetail kind="documents" isAdmin={isAdmin} canWrite={canWrite} />} /><Route path="/org/:orgId/documents" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="documents" withinWorkspace />} /><Route path="/org/:orgId/documents/new" element={canWrite ? <NewDocument /> : <WriteAccessDenied />} /><Route path="/org/:orgId/documents/:id" element={<ResourceDetail kind="documents" isAdmin={isAdmin} canWrite={canWrite} />} /></Route>{catalogEntries.filter((entry) => entry.kind !== "documents").map((entry) => <Route key={entry.kind} path={`/${entry.kind}/:id`} element={<ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/org/:orgId" element={<OrgHomePage />} /><Route path="/org/:orgId/browse" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} />{catalogEntries.filter((entry) => entry.kind !== "flexible-assets" && entry.kind !== "documents").map((entry) => <Route key={`scoped-list-${entry.kind}`} path={`/org/:orgId/${entry.kind}`} element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind={entry.kind} />} />)}{catalogEntries.filter((entry) => entry.kind !== "documents").map((entry) => <Route key={`scoped-${entry.kind}`} path={`/org/:orgId/${entry.kind}/:id`} element={<ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/org/:orgId/assets" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="flexible-assets" />} /><Route path="/org/:orgId/assets/:typeId" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="flexible-assets" />} /><Route path="/org/:orgId/assets/:typeId/:id" element={<ResourceDetail kind="flexible-assets" isAdmin={isAdmin} canWrite={canWrite} />} /><Route path={ADMINISTRATION_PATH} element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <AdministrationPage /> : <AdministrationAccessDenied />} /><Route path="/migration" element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <ProviderOnly><AdminMigration /></ProviderOnly> : <AccessDenied />} /><Route path={RUNBOOK_PATH} element={<RunbookPage />} /><Route path="/org/:orgId/runbook" element={<RunbookPage />} /><Route path={EXPORTS_PATH} element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <ExportsPage /> : <AdministrationAccessDenied />} /><Route path="/audit-trail" element={adminOnly(<AuditTrailPage />)} /><Route path="/org/:orgId/audit-trail" element={adminOnly(<AuditTrailPage />)} /><Route path="/global/audit-trail" element={adminOnly(<ProviderOnly><AuditTrailPage global /></ProviderOnly>)} /><Route path="/global" element={<GlobalPage />} /><Route path="/global/:kind" element={<GlobalCatalogRoute canWrite={canWrite} isAdmin={isAdmin} />} /><Route path="/global/assets/:typeId" element={<GlobalCatalogRoute canWrite={canWrite} isAdmin={isAdmin} />} /><Route path="/organizations" element={<OrganizationsPage />} /><Route path="/settings/*" element={<ProviderOnly><SettingsRoutes isAdmin={isAdmin} isPlatformAdmin={Boolean(viewer?.is_superuser)} /></ProviderOnly>} /><Route path="/configuration-taxonomy" element={<Navigate replace to="/settings/configuration-types" />} /><Route path="/personal" element={<Navigate replace to="/settings" />} /><Route path="/personal/*" element={<Navigate replace to="/settings" />} /><Route path="/admin" element={<Navigate replace to="/settings" />} /><Route path="/admin/*" element={<Navigate replace to="/settings" />} /><Route path="*" element={<Navigate replace to="/" />} /></Routes></AppShell>;
 }

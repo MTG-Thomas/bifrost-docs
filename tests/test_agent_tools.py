@@ -129,3 +129,18 @@ def test_staff_limits_narrow_what_the_agent_sees(env, monkeypatch) -> None:
         asyncio.run(agent_tools.docs_agent_find_records("configurations", organization_id="org-b"))
     orgs = asyncio.run(agent_tools.docs_agent_list_organizations())
     assert [org["id"] for org in orgs["organizations"]] == ["org-a"]
+
+
+def test_staff_metadata_edits_use_the_document_workflow_and_exclude_status(env, monkeypatch):
+    calls = []
+
+    async def update(record_id, **kwargs):
+        calls.append((record_id, kwargs))
+
+    monkeypatch.setattr(agent_tools, "docs_update_document", update)
+    result = asyncio.run(agent_tools.docs_agent_update_records("documents", [
+        {"record_id": "doc-1", "values": {"owner": "Ops", "next_review_at": "2027-04-01"}},
+        {"record_id": "doc-2", "values": {"status": "published"}},
+    ]))
+    assert result["updated"] == 1 and result["failed"] == 1
+    assert calls == [("doc-1", {"metadata": {"owner": "Ops", "next_review_at": "2027-04-01"}})]

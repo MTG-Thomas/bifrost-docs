@@ -12,8 +12,9 @@ import "./DocumentWorkspace.css";
 const WIDTH_KEY = "bifrost-docs-document-pane-width";
 const clampWidth = (width: number) => Math.min(480, Math.max(180, width));
 
-export function DocumentWorkspace({ children, canWrite, enabled = true, selectedFolderId = null, onSelect }: {
+export function DocumentWorkspace({ children, canWrite, isAdmin = false, enabled = true, selectedFolderId = null, onSelect }: {
   children: ReactNode;
+  isAdmin?: boolean;
   canWrite: boolean;
   enabled?: boolean;
   selectedFolderId?: string | null;
@@ -48,7 +49,7 @@ export function DocumentWorkspace({ children, canWrite, enabled = true, selected
     else navigate(`/org/${encodeURIComponent(organizationId)}/documents${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`);
     setDrawerOpen(false);
   }
-  const folders = <DocumentSidebar canWrite={canWrite} selectedFolderId={selectedFolderId} onSelect={chooseFolder} onNavigate={() => setDrawerOpen(false)} state={navigationState} />;
+  const folders = <DocumentSidebar isAdmin={isAdmin} canWrite={canWrite} selectedFolderId={selectedFolderId} onSelect={chooseFolder} onNavigate={() => setDrawerOpen(false)} state={navigationState} />;
   return <DocumentIndexProvider value={index}><div className={`document-workspace${hasNavigation && !compact ? " has-navigation" : ""}`} style={{ "--docs-document-pane-width": `${width}px` } as React.CSSProperties}>
     {hasNavigation && (compact ? <Dialog open={drawerOpen} onOpenChange={setDrawerOpen}>
       <DialogTrigger asChild><Button variant="ghost" className="document-workspace__browse"><FolderTree size={16} aria-hidden="true" />Browse folders</Button></DialogTrigger>

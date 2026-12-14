@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { TableAccessDeniedError } from "bifrost";
-import { tables } from "@/lib/data";
+import { REVISION_WORKFLOWS } from "./RevisionHistory";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { Loader2, Power } from "lucide-react";
 import { BfAlert } from "./bifrost/BfAlert";
 import { BfButton } from "./bifrost/BfButton";
@@ -21,6 +22,7 @@ export function RecordEnabledAction({ table, recordId, organizationId, name, sin
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [targetEnabled, setTargetEnabled] = useState(!enabled);
+  const update = useWorkflowMutation(REVISION_WORKFLOWS.update);
   const inFlight = useRef(false);
   const verb = targetEnabled ? "Enable" : "Disable";
   const label = `${enabled ? "Disable" : "Enable"} ${singular.toLowerCase()}`;
@@ -32,7 +34,9 @@ export function RecordEnabledAction({ table, recordId, organizationId, name, sin
     setSaving(true);
     setError("");
     try {
-      const result = await tables.update(table, recordId, { is_enabled: targetEnabled }, organizationId || undefined);
+      const result = table === "docs-configurations" || table === "docs-flexible-assets"
+        ? await update.mutate({ kind: table.slice(5), record_id: recordId, values: { is_enabled: targetEnabled } })
+        : await tables.update(table, recordId, { is_enabled: targetEnabled }, organizationId || undefined);
       if (!result) throw new Error("This record is no longer available. Refresh the page before trying again.");
       setOpen(false);
       onUpdated();

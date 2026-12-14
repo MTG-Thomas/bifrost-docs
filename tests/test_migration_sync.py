@@ -906,6 +906,7 @@ async def test_unchanged_document_parent_watermark_still_overwrites_when_section
         "content": "Locally edited body",
         "restricted": False,
         "raw": prior_source,
+        "owner": "Service Desk",
         "source_content_fingerprint": hydrated_document_content_fingerprint(prior_source),
     }
     upserts: list[tuple[str, str, dict]] = []
@@ -959,6 +960,7 @@ async def test_unchanged_document_parent_watermark_still_overwrites_when_section
     assert hydrated_calls == 1
     row = next(data for table, _, data in upserts if table == spec.table)
     assert row["content"] == "New IT Glue body"
+    assert row["owner"] == "Service Desk"
     assert indexed == [destination_id]
 
 
@@ -2226,3 +2228,36 @@ async def test_related_items_keep_same_organization_pending_id_when_no_map_exist
 
     assert map_queries == [({"resource_type": "configurations", "source_id": "configuration-9"}, 2)]
     assert written[0]["target_destination_id"] == stable_id("org-parent", "configurations", "configuration-9")
+
+
+@pytest.mark.asyncio
+async def test_folder_refresh_keeps_the_local_icon(monkeypatch) -> None:
+    spec = _spec("document_folders")
+    source = {"id": "f1", "attributes": {"name": "New title", "updated-at": "2026-12-01T00:00:00Z"}}
+    written = {}
+
+    async def get(table, row_id):
+        if table == spec.table:
+            return SimpleNamespace(data={
+                "organization_id": "org-a", "source_system": "itglue", "source_id": "f1",
+                "name": "Old title", "icon": "Network", "restricted": False,
+            })
+        return None
+
+    async def upsert(table, row_id, data):
+        written[table] = data
+
+    async def hydrate(*args, **kwargs):
+        return source, [], []
+
+    async def no_op(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.tables, "update", no_op)
+    monkeypatch.setattr(migration, "_hydrate_resource", hydrate)
+    monkeypatch.setattr(migration, "_sync_resource_children", no_op)
+    await migration._process_resource(object(), "run-1", "itglue-1", "org-a", spec, source, "bulk")
+    assert written[spec.table]["name"] == "New title"
+    assert written[spec.table]["icon"] == "Network"

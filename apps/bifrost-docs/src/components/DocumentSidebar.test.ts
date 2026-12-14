@@ -1,3 +1,4 @@
+import { trackRecentRecord } from "./layout/recentRecords";
 import { clearDataCache } from "@/lib/data";
 import "@testing-library/jest-dom/vitest";
 import { createElement, Fragment } from "react";
@@ -58,7 +59,7 @@ const documents = [
 ];
 const tree: IndexBody = { folders, documents };
 
-/** Exact folder-button match; the visible document count is part of the accessible name. */
+/** Exact folder-button match; the screen reader document count is part of the accessible name. */
 const folderName = (name: string) => new RegExp(`^${name}( Restricted)?( \\d+ documents)?$`);
 const folderButton = (name: string) => screen.getByRole("button", { name: folderName(name) });
 const findFolderButton = (name: string) => screen.findByRole("button", { name: folderName(name) });
@@ -73,9 +74,9 @@ function mockIndex(body: IndexBody | ((organizationId: string) => IndexBody | Pr
   });
 }
 
-function IndexedSidebar({ selectedFolderId = null, onSelect = vi.fn(), canWrite = true }: { selectedFolderId?: string | null; onSelect?: (id: string | null) => void; canWrite?: boolean }) {
+function IndexedSidebar({ selectedFolderId = null, onSelect = vi.fn(), canWrite = true, isAdmin = false }: { selectedFolderId?: string | null; onSelect?: (id: string | null) => void; canWrite?: boolean; isAdmin?: boolean }) {
   const index = useDocumentIndex(mocks.organization.organizationId, mocks.organization.viewerId);
-  return createElement(DocumentIndexProvider, { value: index, children: createElement(DocumentSidebar, { selectedFolderId, onSelect, canWrite }) });
+  return createElement(DocumentIndexProvider, { value: index, children: createElement(DocumentSidebar, { selectedFolderId, onSelect, canWrite, isAdmin }) });
 }
 
 function sidebarTree(props: Parameters<typeof IndexedSidebar>[0] = {}) {
@@ -151,6 +152,67 @@ describe("document folder tree helpers", () => {
 });
 
 describe("DocumentSidebar document navigation", () => {
+  it("lets readers pin pages locally and isolates favorites by account and organization", async () => {
+    mockIndex();
+    const view = renderSidebar({ canWrite: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Favorite Wi-Fi setup" }));
+    const favorites = () => screen.queryByRole("region", { name: "Favorites" });
+    expect(within(favorites()!).getByText("Wi-Fi setup")).toBeVisible();
+    expect(mocks.update).not.toHaveBeenCalled();
+    view.unmount();
+    mocks.organization.viewerId = "someone-else";
+    const other = renderSidebar();
+    await screen.findByText("Audit checklist");
+    expect(favorites()).toBeNull();
+    other.unmount();
+    mocks.organization.viewerId = "viewer-1";
+    mocks.organization.organizationId = "org-new";
+    const next = renderSidebar();
+    await screen.findByText("Audit checklist");
+    expect(favorites()).toBeNull();
+    next.unmount();
+    mocks.organization.organizationId = "org-acme";
+    renderSidebar();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Wi-Fi setup from favorites" }));
+    expect(favorites()).toBeNull();
+  });
+
+  it("resolves recent IDs from the current tree, excluding unavailable, foreign and pinned pages", async () => {
+    mockIndex();
+    renderSidebar();
+    await screen.findByText("Network runbook");
+    act(() => {
+      for (const [id, organizationId] of [["document-network", "org-acme"], ["document-audit", "org-new"], ["lost", "org-acme"]]) {
+        trackRecentRecord("viewer-1", { id, kind: "documents", organizationId, name: "Old private name" });
+      }
+    });
+    const summary = screen.getByText("Recently viewed");
+    fireEvent.click(summary);
+    const recent = within(summary.closest("details")!);
+    expect(recent.getByText("Network runbook")).toBeVisible();
+    expect(recent.queryByText("Audit checklist")).toBeNull();
+    expect(screen.queryByText("Old private name")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Network runbook" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add to favorites" }));
+    expect(screen.queryByText("Recently viewed")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "audit" } });
+    expect(screen.queryByText("Favorites")).toBeNull();
+  });
+
+  it("offers shared folder icons to administrators and saves to the current tenant", async () => {
+    mockIndex();
+    const editor = renderSidebar();
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for Runbooks" }));
+    expect(screen.queryByRole("menuitem", { name: "Change folder icon" })).toBeNull();
+    editor.unmount();
+    renderSidebar({ isAdmin: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for Runbooks" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Change folder icon" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Folder icon" })).getByRole("button", { name: "Security" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("docs-document-folders", "folder-runbooks", { icon: "Security" }, "org-acme"));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Folder icon" })).toBeNull());
+  });
+
   it("loads the tree from the document tables and filters by document title", async () => {
     mockIndex();
     renderSidebar();

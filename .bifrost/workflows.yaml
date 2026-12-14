@@ -302,7 +302,7 @@ workflows:
     path: functions/authoring.py
     function_name: docs_create_draft
     type: tool
-    description: "Create a bounded, tenant-scoped Bifrost Docs draft with safe ticket citations."
+    description: "Create a bounded, tenant-scoped Bifrost Docs draft with safe ticket citations and inline screenshots."
     category: Bifrost Docs Authoring
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -313,7 +313,7 @@ workflows:
     path: functions/authoring.py
     function_name: docs_update_draft
     type: tool
-    description: "Update a bounded Bifrost Docs native draft before provider Docs Admin publication."
+    description: "Update a bounded Bifrost Docs native draft and attach inline screenshots before provider Docs Admin publication."
     category: Bifrost Docs Authoring
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -854,7 +854,7 @@ workflows:
     path: functions/agent_tools.py
     function_name: docs_agent_update_records
     type: tool
-    description: "Edit up to 50 records of one kind in one call, e.g. to rename or standardize them. Each change is {record_id, values}; documents accept name, content (HTML) and folder_id; other kinds accept the editable_fields from docs_agent_get_record (never password values). Every change keeps a restorable revision. Confirm bulk changes with the user before calling."
+    description: "Edit up to 50 records of one kind in one call, e.g. to rename or standardize them. Each change is {record_id, values}; documents accept name, content (HTML), folder_id, version_label, owner, last_reviewed_at and next_review_at (YYYY-MM-DD); other kinds accept the editable_fields from docs_agent_get_record (never password values). Every change keeps a restorable revision. Confirm bulk changes with the user before calling."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -870,3 +870,36 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 300
+  9d3cfa88-518a-48ca-980c-c8f272cb8c73:
+    id: 9d3cfa88-518a-48ca-980c-c8f272cb8c73
+    name: docs_manage_asset_type
+    path: functions/asset_types.py
+    function_name: docs_manage_asset_type
+    type: workflow
+    description: "Create, import, update, or delete one shared custom asset type with an audit event."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  6d1e13ce-21ee-4678-8b3f-e220920116ee:
+    id: 6d1e13ce-21ee-4678-8b3f-e220920116ee
+    name: docs_create_record
+    path: functions/record_writes.py
+    function_name: docs_create_record
+    type: workflow
+    description: "Create a native configuration or custom asset with initial history."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  4cc8b26c-72e0-416e-8d53-ab4d89943ff4:
+    id: 4cc8b26c-72e0-416e-8d53-ab4d89943ff4
+    name: docs_upsert_records
+    path: functions/record_writes.py
+    function_name: docs_upsert_records
+    type: workflow
+    description: "Sync a batch of configurations and custom assets by source system and source ID."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 600

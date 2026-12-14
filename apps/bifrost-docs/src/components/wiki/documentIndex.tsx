@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { tables } from "@/lib/data";
 import { useTableInvalidations } from "@/lib/table-realtime";
 
-export type IndexedFolder = { id: string; name: string; parentId: string; sourceSystem?: string; restricted: boolean };
+export type IndexedFolder = { id: string; name: string; parentId: string; icon?: string; sourceSystem?: string; restricted: boolean };
 export type IndexedDocument = { id: string; name: string; folderId: string; sourceSystem?: string; status?: string; restricted: boolean; updatedAt?: string };
 export type DocumentIndex = {
   organizationId: string;
@@ -25,7 +25,7 @@ export function normalizeIndex(response: unknown): { folders: IndexedFolder[]; d
     folders: folders.flatMap((item): IndexedFolder[] => {
       const row = item && typeof item === "object" ? item as Record<string, unknown> : {};
       const id = text(row.id);
-      return id ? [{ id, name: text(row.name) || id, parentId: text(row.parent_id), sourceSystem: text(row.source_system) || undefined, restricted: row.restricted === true }] : [];
+      return id ? [{ id, name: text(row.name) || id, parentId: text(row.parent_id), icon: text(row.icon) || undefined, sourceSystem: text(row.source_system) || undefined, restricted: row.restricted === true }] : [];
     }),
     documents: documents.flatMap((item): IndexedDocument[] => {
       const row = item && typeof item === "object" ? item as Record<string, unknown> : {};

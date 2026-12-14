@@ -245,6 +245,7 @@ async def docs_document_index(organization_id: str | None = None) -> dict[str, A
             "id": str(row.id),
             "name": _text(data.get("name")) or str(row.id),
             "parent_id": _text(data.get("parent_id")),
+            **({"icon": _text(data.get("icon"))} if data.get("icon") else {}),
             "source_system": _text(data.get("source_system")).lower() or None,
             "restricted": data.get("restricted") is True,
         })

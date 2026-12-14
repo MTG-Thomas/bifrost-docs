@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { Link } from "react-router-dom";
-import { ChevronRight, BookOpen, ListTree } from "lucide-react";
+import { ChevronRight, BookOpen, ListTree, PanelRight, PanelRightClose } from "lucide-react";
 import type { ReaderHeading } from "@/lib/document-html";
 import { folderTrail, useDocumentIndexContext } from "./documentIndex";
 import "./DocumentReader.css";
@@ -82,22 +85,61 @@ export function useWideLayout(threshold = 940) {
   return { ref, wide: wide ?? (typeof window !== "undefined" && window.innerWidth >= 1440) };
 }
 
-export function DocumentReaderLayout({ topbar, header, notices, body, outline, supporting }: {
-  topbar: ReactNode; header: ReactNode; notices?: ReactNode; body: ReactNode; outline: ReaderHeading[]; supporting: ReactNode;
+export function DocumentReaderLayout({ topbar, header, details, notices, body, outline, supporting }: {
+  topbar: ReactNode; header: ReactNode; details?: ReactNode; notices?: ReactNode; body: ReactNode; outline: ReaderHeading[]; supporting: ReactNode;
 }) {
-  const { ref, wide } = useWideLayout();
-  return <div ref={ref} className={`wiki-doc${wide ? " is-wide" : ""}`}>
-    <div className="wiki-doc__topbar">{topbar}</div>
-    {/* Supporting panels keep one DOM position so resizing never remounts them (uploads, pickers). */}
+  const { ref, wide: hasRoom } = useWideLayout(840);
+  const drawer = useMediaQuery("(max-width: 1023px)");
+  const wide = hasRoom && !drawer;
+  const [collapsed, setCollapsed] = useState(false);
+  const [open, setOpen] = useState(false);
+  const expand = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  const inline = useRef<HTMLDivElement>(null);
+
+  // Move the portal host, never its React children. This keeps selected files,
+  // active uploads and relationship searches alive even when the drawer closes.
+  const [host] = useState(() => document.createElement("div"));
+  useLayoutEffect(() => {
+    if (!drawer && open) setOpen(false);
+    if (!drawer || !open) inline.current?.appendChild(host);
+  }, [drawer, open, host]);
+
+  return <div ref={ref} className={`wiki-doc${wide ? " is-wide" : ""}${wide && collapsed ? " is-collapsed" : ""}`}>
+    <div className="wiki-doc__topbar">{topbar}
+      {wide && collapsed && <button ref={expand} type="button" className="wiki-doc__toggle" aria-label="Show document details"
+        onClick={() => { setCollapsed(false); requestAnimationFrame(() => close.current?.focus()); }}>
+        <PanelRight size={17} aria-hidden="true" />Details
+      </button>}
+      {drawer && <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger className="wiki-doc__toggle" aria-label="Show document details"><PanelRight size={17} aria-hidden="true" />Details</DialogTrigger>
+        <DialogContent className="wiki-doc__drawer" aria-describedby={undefined}>
+          <DialogTitle>Document details</DialogTitle>
+          <div ref={node => { if (node && open && node !== host.parentNode) node.appendChild(host); }} />
+        </DialogContent>
+      </Dialog>}
+    </div>
     <div className="wiki-doc__grid">
-      <article key="article" className="wiki-doc__article" aria-label="Document content">
+      <article className="wiki-doc__article" aria-label="Document content">
         <header className="wiki-doc__header">{header}</header>
         {notices}
-        {!wide && outline.length > 2 && <DocumentOutline headings={outline} variant="inline" />}
+        {(!wide || collapsed) && outline.length > 2 && <DocumentOutline headings={outline} variant="inline" />}
         <div className="wiki-doc__body">{body}</div>
       </article>
-      {wide ? <nav key="outline" className="wiki-doc__outline-slot" aria-label="Outline"><DocumentOutline headings={outline} /></nav> : null}
-      <aside key="supporting" className="wiki-doc__support" aria-label="Document details">{supporting}</aside>
+      <div ref={inline} className="wiki-doc__panel" hidden={drawer || (wide && collapsed)} />
+      {createPortal(<aside className="wiki-doc__support" aria-label="Document details">
+        <section className="wiki-doc__details">
+          {!drawer && <h2><PanelRight size={17} aria-hidden="true" />Document details
+            {wide && <button ref={close} type="button" className="wiki-doc__toggle" aria-label="Collapse document details"
+              onClick={() => { setCollapsed(true); requestAnimationFrame(() => expand.current?.focus()); }}>
+              <PanelRightClose size={17} aria-hidden="true" />
+            </button>}
+          </h2>}
+          {details}
+        </section>
+        {wide && !collapsed && outline.length > 0 && <div className="wiki-doc__outline-slot"><DocumentOutline headings={outline} /></div>}
+        {supporting}
+      </aside>, host)}
     </div>
   </div>;
 }

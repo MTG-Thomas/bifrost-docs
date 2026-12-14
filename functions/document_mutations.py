@@ -8,6 +8,7 @@ from typing import Any
 from bifrost import UserError, context, files, tables, workflow
 from modules import docs_access, revisions
 from modules.docs_access import caller_is_docs_admin, is_unrestricted, require_editor, require_unrestricted_or_admin
+from modules.document_metadata import normalize as normalize_metadata
 
 from functions.attachments import validate_owned_attachment_storage_path
 from functions.indexing import delete_document_index, sync_document_index
@@ -262,8 +263,9 @@ async def docs_update_document(
     title: str | None = None,
     content: str | None = None,
     folder_id: str | None = _FOLDER_UNSET,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Update presentation fields only, preserving native or IT Glue provenance."""
+    """Update presentation and optional review fields without changing lifecycle or provenance."""
     doc_id, existing, organization_id = await _get_document(document_id)
     await require_editor("Editing a document")
     await require_unrestricted_or_admin(existing, "This document")
@@ -281,8 +283,9 @@ async def docs_update_document(
                 "Moving an existing document into a restricted folder requires a restriction promotion workflow"
             )
         changes["folder_id"] = safe_folder_id
+    changes.update(normalize_metadata(metadata))
     if not changes:
-        raise UserError("Provide title, content, or folder_id to update")
+        raise UserError("Provide title, content, folder_id, or metadata to update")
     # Omitted presentation fields are untouched, including large source bodies.
     # Workflows run with Full Access: role and restriction checks above are the boundary.
     if any(existing.get(key) != value for key, value in changes.items()):

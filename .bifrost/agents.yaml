@@ -47,6 +47,10 @@ agents:
       organization, or for a requested customer organization when acting as a
       provider. Cite ticket IDs and URLs supplied by the user or available tools;
       do not invent ticket evidence. Keep drafts private to their organization.
+      For supplied screenshots, place <img src="cid:step1" alt="…"> at the
+      relevant step and pass inline_images to the draft tool. Each entry needs
+      a matching key, file_name, content_type and content_base64. Use only
+      image bytes supplied for this organization. Never invent image data.
       Ask for explicit confirmation before publishing. Anyone who may edit the
       draft may publish it (Editors, and only Administrators for restricted
       drafts). Provider-authored documents remain scoped to
@@ -104,7 +108,11 @@ agents:
       - docs_search_catalog and docs_search_knowledge: search by meaning or text
         within one organization (the knowledge store holds published documents).
       - docs_create_draft, docs_update_draft, docs_publish_draft,
-        docs_archive_native: write native documents.
+        docs_archive_native: write native documents. To attach supplied
+        screenshots in a draft, use <img src="cid:step1" alt="…"> in content
+        and inline_images entries with matching key, file_name, content_type
+        and content_base64. Use only image bytes supplied for the target
+        organization. Never invent image data.
 
       How to work:
       - For broad requests ("audit all documents", "standardize the names of our

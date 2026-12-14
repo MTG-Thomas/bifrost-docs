@@ -1,0 +1,96 @@
+# Sync configurations and custom assets
+
+A provider workflow owns the RMM connection, client mapping and schedule. Call
+`functions/record_writes.py::docs_upsert_records` once per batch of 1–100 records.
+A batch can span multiple clients and both supported kinds. Docs processes up to
+four items concurrently inside the same execution.
+
+## Example
+
+Use the installed solution ID or slug and real organization IDs. The original
+caller needs provider Docs Editor or Administrator access. Docs checks the
+caller's organization and type permissions on both sides of a move. Restricted
+records require administrator access. No registration step is required.
+
+```python
+from bifrost import workflows
+
+async def send_batch(acme_id, branch_id, switch_type_id):
+    return await workflows.execute(
+        "functions/record_writes.py::docs_upsert_records",
+        solution="bifrost-docs",
+        input_data={
+            "source_system": "ninjaone",
+            "records": [
+                {
+                    "source_id": "12345",
+                    "organization_id": acme_id,
+                    "kind": "configurations",
+                    "values": {"name": "ACME-PC-01", "primary_ip": "192.0.2.42"},
+                },
+                {
+                    "source_id": "67890",
+                    "organization_id": branch_id,
+                    "kind": "flexible-assets",
+                    "values": {
+                        "name": "Branch switch",
+                        "flexible_asset_type_id": switch_type_id,
+                        "traits": {"manufacturer": "Example", "model": "Switch",
+                                   "port_count": 24},
+                    },
+                },
+            ],
+        },
+    )
+```
+
+The SDK returns an execution ID. Check completion with `await workflows.get(execution_id)`
+before submitting the next batch. Inspect the completed result even when the workflow
+succeeded. It includes `processed`, `created`, `updated`, `unchanged` and `failed`
+counts plus `results` in input order. Each result has an outcome and, when valid,
+the source ID. Successful results have a record ID and changed field labels.
+Failed results include an error. Retry interrupted items with their original IDs.
+Fix invalid inputs before retrying. Never dispatch a child workflow for each device.
+
+## Identity and moves
+
+The key is **source_system + source_id** across the installation. Use a distinct
+source name per upstream instance if IDs overlap, such as `ninjaone-east` and
+`ninjaone-west`. Use a stable ID prefix if the source reuses IDs across object
+classes. Pass IDs as strings. Source names are normalized to lowercase.
+Native Docs and IT Glue identities are reserved. Duplicate IDs in the same
+batch and ambiguous legacy matches fail. Names, IPs and serial numbers do not
+identify records.
+
+Supply the current organization and kind on every sync. A new record requires a
+name. A later payload can supply just changed values. An empty values object can
+move an existing record. Omitted values survive ordinary updates. Use null for
+nullable fields. An unchanged replay creates no timestamp, revision or audit write.
+
+A move retains the Docs record ID. Changing a configuration type updates
+`configuration_type_name`. Changing a custom asset type requires an active
+destination type and its required fields. Compatible editable traits carry over.
+When switching between configurations and custom assets, Docs creates the
+destination row with the same ID, name, enabled and restricted state, then removes
+the previous row. Supply destination-specific fields in the payload. Fields unique
+to the old schema are retained in the previous snapshot within the history limit.
+Separate references and attachments are not automatically remapped.
+
+## History and recovery
+
+The app's create, edit, enable/disable and restore workflows and batch sync share
+the history writer. History keeps the latest 50 snapshots per record and
+organization. Earlier snapshots remain scoped to the previous organization,
+kind and asset type. Only compatible snapshots appear in the current record's
+History. Audit entries include actor, time, source and changed field names.
+Direct table writes and the IT Glue migration have separate behavior.
+
+The SDK has no cross-table transaction. A private row in `docs-record-writes`
+serializes changes to each record. A pending operation and marker on the target
+allow retries to finish conversions and missing history without duplicate events.
+A conflicting marker requires review. After an abrupt worker termination, a
+platform administrator must confirm the execution has stopped before removing
+only its orphaned lock. Keep the pending operation and retry the request.
+
+For a pilot, send a small batch twice. Verify that the second result is entirely
+unchanged. Change one field and check its audit event and previous value in History.

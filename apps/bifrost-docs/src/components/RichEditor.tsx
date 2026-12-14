@@ -7,6 +7,8 @@ import { TableHeader } from "@tiptap/extension-table-header";
 import { TableRow } from "@tiptap/extension-table-row";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import Image from "@tiptap/extension-image";
+import { VideoEmbed } from "@/lib/video-embed";
+import { sopFormatting } from "@/lib/sop-formatting";
 import StarterKit from "@tiptap/starter-kit";
 import { files } from "bifrost";
 import { tables } from "@/lib/data";
@@ -17,6 +19,11 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Heading4,
+  Highlighter,
+  ListChecks,
+  MessageSquareText,
+  Video,
   ImageIcon,
   Italic,
   Link2,
@@ -32,6 +39,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { cn } from "@/lib/ds-utils";
+import { duplicatesInlineImage, loadPastedImageFile, preparePastedHtml } from "@/lib/pasted-images";
 import { richImageError } from "@/lib/rich-image";
 import { BfActionMenu } from "./bifrost/BfActionMenu";
 
@@ -58,9 +66,20 @@ function editorHtmlForManagedImages(html: string, previews: Map<string, string>)
   });
 }
 
-function serializedManagedImageHtml(html: string, previews: ReadonlyMap<string, string>) {
+function escapedForHtmlPattern(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function serializedManagedImageHtml(html: string, previews: ReadonlyMap<string, string>, transientSources: ReadonlySet<string> = new Set()) {
   let serialized = html;
   for (const [reference, preview] of previews) serialized = serialized.split(preview).join(reference);
+  // A save during an asynchronous HTML paste must preserve the text while
+  // never persisting this operation's placeholder or preview. Legitimate
+  // `bifrost-pending:` references are used by new-document staging and stay.
+  for (const source of transientSources) {
+    const escaped = escapedForHtmlPattern(source);
+    serialized = serialized.replace(new RegExp(`<img\\b(?=[^>]*\\bsrc=(?:"${escaped}"|'${escaped}'))[^>]*>`, "gi"), "");
+  }
   return serialized;
 }
 
@@ -73,10 +92,15 @@ function revokeObjectUrl(url: string) {
   if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
 }
 
-function replaceEditorImageSource(editor: Editor, previousSource: string, source: string, markUnavailable = false) {
+function replaceEditorImageSource(editor: Editor, previousSource: string, source: string | null, markUnavailable = false) {
   let transaction = editor.state.tr;
   editor.state.doc.descendants((node, position) => {
     if (node.type.name !== "image" || node.attrs.src !== previousSource) return;
+    if (source === null) {
+      const start = transaction.mapping.map(position);
+      transaction.delete(start, start + node.nodeSize);
+      return;
+    }
     transaction = transaction.setNodeMarkup(position, node.type, {
       ...node.attrs,
       src: source,
@@ -118,14 +142,8 @@ function ToolButton({
 }
 
 function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }: { editor: Editor; onImageUpload?: (file: File) => Promise<string>; imageBusy: boolean; imageError: string; onInsertFile: (file: File) => void }) {
-  const [compact, setCompact] = useState(() => window.matchMedia?.("(max-width: 640px)").matches ?? false);
-  useEffect(() => {
-    const media = window.matchMedia?.("(max-width: 640px)");
-    if (!media) return;
-    const update = () => setCompact(media.matches);
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const [capacity, setCapacity] = useState(() => window.matchMedia?.("(max-width: 640px)").matches ? 5 : Infinity);
   function pickImage() {
     const input = document.createElement("input");
     input.type = "file";
@@ -136,6 +154,15 @@ function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }:
       onInsertFile(file);
     };
     input.click();
+  }
+  const [videoError, setVideoError] = useState("");
+  function insertVideo() {
+    setVideoError("");
+    const url = window.prompt("YouTube video or Microsoft Stream embed URL");
+    if (!url?.trim()) return;
+    if (!editor.commands.insertVideoEmbed(url.trim())) {
+      setVideoError("Use a YouTube video URL or a Microsoft Stream embed URL. For other videos, use Set link.");
+    }
   }
   function setLink() {
     const previous = editor.getAttributes("link").href as string | undefined;
@@ -154,31 +181,71 @@ function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }:
     { label: "Heading 1", icon: Heading1, separatorBefore: true, active: editor.isActive("heading", { level: 1 }), run: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
     { label: "Heading 2", icon: Heading2, active: editor.isActive("heading", { level: 2 }), run: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
     { label: "Heading 3", icon: Heading3, active: editor.isActive("heading", { level: 3 }), run: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
+    { label: "Heading 4", icon: Heading4, active: editor.isActive("heading", { level: 4 }), run: () => editor.chain().focus().toggleHeading({ level: 4 }).run() },
     { label: "Bold", icon: Bold, separatorBefore: true, active: editor.isActive("bold"), run: () => editor.chain().focus().toggleBold().run() },
     { label: "Italic", icon: Italic, active: editor.isActive("italic"), run: () => editor.chain().focus().toggleItalic().run() },
     { label: "Strikethrough", icon: Strikethrough, active: editor.isActive("strike"), run: () => editor.chain().focus().toggleStrike().run() },
+    { label: "Highlight", icon: Highlighter, active: editor.isActive("highlight"), run: () => editor.chain().focus().toggleHighlight({ color: "#ffeb80" }).run() },
     { label: "Inline code", icon: Code, active: editor.isActive("code"), run: () => editor.chain().focus().toggleCode().run() },
     { label: "Bulleted list", icon: List, separatorBefore: true, active: editor.isActive("bulletList"), run: () => editor.chain().focus().toggleBulletList().run() },
     { label: "Numbered list", icon: ListOrdered, active: editor.isActive("orderedList"), run: () => editor.chain().focus().toggleOrderedList().run() },
+    { label: "Task list", icon: ListChecks, active: editor.isActive("taskList"), run: () => editor.chain().focus().toggleTaskList().run() },
+    { label: "Callout", icon: MessageSquareText, active: editor.isActive("callout"), run: () => editor.chain().focus().toggleWrap("callout").run() },
     { label: "Quote", icon: Quote, active: editor.isActive("blockquote"), run: () => editor.chain().focus().toggleBlockquote().run() },
     { label: "Set link", icon: Link2, separatorBefore: true, active: editor.isActive("link"), run: setLink },
-    { label: "Remove link", icon: Unlink, run: () => editor.chain().focus().unsetLink().run() },
+    { label: "Insert video", icon: Video, run: insertVideo },
+    { label: "Remove link", icon: Unlink, run: () => editor.chain().focus().extendMarkRange("videoEmbed").unsetMark("videoEmbed").unsetLink().run() },
     { label: "Insert table", icon: TableIcon, separatorBefore: true, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
     { label: "Add row", icon: Rows3, run: () => editor.chain().focus().addRowAfter().run() },
     { label: "Add column", icon: Columns3, run: () => editor.chain().focus().addColumnAfter().run() },
     { label: "Delete table", icon: Trash2, run: () => editor.chain().focus().deleteTable().run() },
     ...(onImageUpload ? [{ label: imageBusy ? "Uploading image…" : "Insert image", icon: ImageIcon, run: pickImage }] : []),
   ];
-  const core = new Set(["Heading 2", "Bold", "Italic", "Bulleted list", "Set link"]);
+  const commandCount = commands.length;
+  const dividerCount = commands.filter(command => command.separatorBefore).length;
+  useEffect(() => {
+    const bar = toolbar.current;
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      if (!bar.clientWidth) return;
+      const style = getComputedStyle(bar);
+      const gap = parseFloat(style.columnGap) || 0;
+      const width = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const button = bar.querySelector<HTMLElement>(".rich-toolbar-button");
+      const color = bar.querySelector<HTMLElement>(".bds-action-menu__trigger");
+      const slot = (button?.offsetWidth || 44) + gap;
+      const menu = (color?.offsetWidth || 80) + gap;
+      // Full size includes group dividers. Reserve both menu triggers
+      // when overflowing, including room for the slightly wider label.
+      const full = commandCount * slot + dividerCount * (9 + gap) + menu;
+      setCapacity(width >= full ? Infinity : Math.max(0, Math.floor((width - 2 * menu - 8) / slot)));
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(bar);
+    window.addEventListener("resize", update);
+    update();
+    return () => { observer.disconnect(); window.removeEventListener("resize", update); };
+  }, [commandCount, dividerCount]);
+  const priority = ["Bold", "Italic", "Heading 2", "Bulleted list", "Set link", "Insert image",
+    "Task list", "Numbered list", "Highlight", "Undo", "Redo", "Heading 3", "Insert table", "Callout",
+    "Insert video", "Quote", "Strikethrough", "Inline code", "Heading 1", "Heading 4", "Remove link"];
+  const compact = Number.isFinite(capacity);
+  const core = new Set(priority.filter(label => commands.some(command => command.label === label)).slice(0, capacity));
   const visible = compact ? commands.filter(command => core.has(command.label)) : commands;
   const advanced = commands.filter(command => !core.has(command.label));
 
   return <>
-    <div className="rich-toolbar" role="toolbar" aria-label="Formatting">
+    <div ref={toolbar} className="rich-toolbar" role="toolbar" aria-label="Formatting">
       {visible.map(command => <Fragment key={command.label}>
         {!compact && command.separatorBefore && <span className="rich-toolbar-separator" aria-hidden="true" />}
         <ToolButton editor={editor} label={command.label} icon={command.icon} active={command.active} disabled={command.disabled} onRun={command.run} />
       </Fragment>)}
+      <BfActionMenu label="Text color" triggerLabel="Color" items={[
+        { label: "Default", value: "" }, { label: "Red", value: "#dc4646" },
+        { label: "Blue", value: "#3478cf" }, { label: "Green", value: "#178455" },
+        { label: "Purple", value: "#9654ce" }, { label: "Orange", value: "#bc6218" },
+      ].map(item => ({ ...item, icon: <span aria-hidden="true" style={{ color: item.value || "inherit" }}>●</span> }))}
+        onSelect={value => value ? editor.chain().focus().setColor(value).run() : editor.chain().focus().unsetColor().run()} />
       {compact && <BfActionMenu label="More formatting" triggerLabel="More" items={advanced.map(command => ({ value: command.label, label: command.label, icon: <command.icon size={16} />, disabled: command.disabled, separatorBefore: command.separatorBefore }))}
         onSelect={value => {
           const command = advanced.find(item => item.label === value);
@@ -188,6 +255,7 @@ function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }:
           else requestAnimationFrame(() => { if (!editor.isDestroyed) command.run(); });
         }} />}
     </div>
+    {videoError && <p className="rich-image-error" role="alert">{videoError}</p>}
     {imageError && <p className="rich-image-error" role="alert">{imageError}</p>}
   </>;
 }
@@ -198,6 +266,7 @@ export function RichEditor({
   onChange,
   placeholder = "Start writing...",
   onImageUpload,
+  onImageBusyChange,
   organizationId,
 }: {
   label: string;
@@ -205,6 +274,7 @@ export function RichEditor({
   onChange: (html: string) => void;
   placeholder?: string;
   onImageUpload?: (file: File) => Promise<string>;
+  onImageBusyChange?: (busy: boolean) => void;
   organizationId?: string;
 }) {
   const previewMap = useRef(new Map<string, string>());
@@ -213,9 +283,22 @@ export function RichEditor({
   const previousOrganizationId = useRef(organizationId);
   const suppressUpdate = useRef(false);
   const uploadRef = useRef(onImageUpload);
+  const editorRef = useRef<Editor | null>(null);
+  const pasteSequence = useRef(0);
+  const transientPasteSources = useRef(new Set<string>());
+  const activeUploadCount = useRef(0);
   const [imageError, setImageError] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
+  useEffect(() => { onImageBusyChange?.(imageBusy); }, [imageBusy, onImageBusyChange]);
   uploadRef.current = onImageUpload;
+  const beginImageUpload = () => {
+    activeUploadCount.current += 1;
+    setImageBusy(true);
+  };
+  const finishImageUpload = () => {
+    activeUploadCount.current = Math.max(0, activeUploadCount.current - 1);
+    setImageBusy(activeUploadCount.current > 0);
+  };
   const rememberPreview = (reference: string, preview: string) => {
     const previous = previewMap.current.get(reference);
     if (previous && objectUrls.current.delete(previous)) revokeObjectUrl(previous);
@@ -233,7 +316,7 @@ export function RichEditor({
     if (!upload || !files.length) return;
     const validationError = files.map(richImageError).find((error): error is string => Boolean(error));
     if (validationError) { setImageError(validationError); return; }
-    setImageError(""); setImageBusy(true);
+    setImageError(""); beginImageUpload();
     try {
       for (const file of files) {
         const src = await upload(file);
@@ -247,13 +330,67 @@ export function RichEditor({
     } catch (uploadError) {
       setImageError(uploadError instanceof Error ? uploadError.message : String(uploadError));
     } finally {
-      setImageBusy(false);
+      finishImageUpload();
+    }
+  };
+  const insertMixedPastedHtml = async (html: string, files: File[]) => {
+    const upload = uploadRef.current;
+    const activeEditor = editorRef.current;
+    if (!upload || !activeEditor) return;
+    const pasteId = `paste-${++pasteSequence.current}`;
+    const prepared = preparePastedHtml(html, files, pasteId);
+    if (prepared.images.length === 0) return;
+    prepared.images.forEach((image) => transientPasteSources.current.add(image.placeholder));
+
+    // Insert all textual and structural content synchronously at the native
+    // paste selection. Image positions remain as pending nodes until their
+    // corresponding managed attachment upload completes.
+    activeEditor.chain().insertContent(prepared.html).run();
+    setImageError("");
+    beginImageUpload();
+    try {
+      const embedded: File[] = [];
+      for (const image of prepared.images) {
+        const placeholder = image.placeholder;
+        let displayedSource = placeholder;
+        try {
+          const file = await loadPastedImageFile(image);
+          if (image.extra && await duplicatesInlineImage(file, embedded)) {
+            replaceEditorImageSource(activeEditor, placeholder, null);
+            continue;
+          }
+          const validationError = richImageError(file);
+          if (validationError) throw new Error(validationError);
+          const preview = URL.createObjectURL(file);
+          objectUrls.current.add(preview);
+          transientPasteSources.current.delete(placeholder);
+          transientPasteSources.current.add(preview);
+          replaceEditorImageSource(activeEditor, placeholder, preview);
+          displayedSource = preview;
+          const src = await upload(file);
+          if (!MANAGED_IMAGE_REFERENCE.test(src)) throw new Error("The image upload did not return a managed attachment reference.");
+          transientPasteSources.current.delete(preview);
+          rememberPreview(src, preview);
+          if (/^data:image/i.test(image.source)) embedded.push(file);
+          onChange(serializedManagedImageHtml(activeEditor.getHTML(), previewMap.current, transientPasteSources.current));
+        } catch (uploadError) {
+          // Keep the failed image at its original position, but omit its local
+          // placeholder/preview from serialized content and show the alert.
+          replaceEditorImageSource(activeEditor, displayedSource, displayedSource, true);
+          const message = uploadError instanceof Error ? uploadError.message : String(uploadError);
+          setImageError(`Could not import pasted image: ${message}`);
+        }
+      }
+    } finally {
+      finishImageUpload();
     }
   };
   const editor = useEditor(
     {
       extensions: [
-        StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
+        StarterKit.configure({ link: false, heading: { levels: [1, 2, 3, 4] } }),
+        ...sopFormatting,
+        VideoEmbed,
         TiptapLink.configure({ openOnClick: false }),
         Image.configure({ inline: false }),
         Table.configure({ resizable: true }),
@@ -266,13 +403,20 @@ export function RichEditor({
       editable: true,
       immediatelyRender: false,
       onUpdate: ({ editor: updated }) => {
-        if (!suppressUpdate.current) onChange(serializedManagedImageHtml(updated.getHTML(), previewMap.current));
+        if (!suppressUpdate.current) onChange(serializedManagedImageHtml(updated.getHTML(), previewMap.current, transientPasteSources.current));
       },
       editorProps: {
         attributes: { "aria-label": label },
         handlePaste: (view, event) => {
           if (!uploadRef.current) return false;
-          const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
+          const clipboard = event.clipboardData;
+          const files = Array.from(clipboard?.files ?? []).filter((file) => file.type.startsWith("image/"));
+          const html = clipboard?.getData("text/html") ?? "";
+          if (html && (/<img\b/i.test(html) || files.length > 0)) {
+            event.preventDefault();
+            void insertMixedPastedHtml(html, files);
+            return true;
+          }
           if (files.length === 0) return false;
           event.preventDefault();
           void insertImageFiles(view, files);
@@ -282,6 +426,7 @@ export function RichEditor({
     },
     [],
   );
+  editorRef.current = editor;
 
   useEffect(() => {
     if (!editor) return;
@@ -289,7 +434,7 @@ export function RichEditor({
       for (const reference of [...previewMap.current.keys()]) releasePreview(reference);
       previousOrganizationId.current = organizationId;
     }
-    if (serializedManagedImageHtml(editor.getHTML(), previewMap.current) !== value && !editor.isFocused) {
+    if (serializedManagedImageHtml(editor.getHTML(), previewMap.current, transientPasteSources.current) !== value && !editor.isFocused) {
       suppressUpdate.current = true;
       editor.commands.setContent(editorHtmlForManagedImages(value, previewMap.current), { emitUpdate: false });
       suppressUpdate.current = false;

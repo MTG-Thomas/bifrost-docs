@@ -20,10 +20,11 @@ from bifrost import UserError, context, organizations, tables, tool
 from functions.document_mutations import docs_bulk_archive_documents, docs_update_document
 from functions.revisions import EDITABLE_KINDS, _audit, _authorized_record, docs_update_record
 from modules import docs_access, revisions
+from modules.document_metadata import METADATA_FIELDS
 
 # kind -> (table, summary fields returned by find)
 KINDS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "documents": ("docs-documents", ("status", "folder_id")),
+    "documents": ("docs-documents", ("status", "folder_id", *METADATA_FIELDS)),
     "passwords": ("docs-passwords", ("username", "url", "category_name", "has_password", "has_totp")),  # the password's url is returned as "website"
     "configurations": ("docs-configurations", ("hostname", "configuration_type_name", "configuration_status_name", "manufacturer_name", "model_name", "serial_number", "warranty_expires_at")),
     "locations": ("docs-locations", ("city", "region", "country")),
@@ -147,12 +148,12 @@ async def docs_agent_get_record(kind: str, record_id: str) -> dict[str, Any]:
         record["content_truncated"] = len(content) > _MAX_CONTENT
     names = await _organization_names()
     return {"kind": kind, "id": row_id, "organization_name": names.get(org_id, org_id), "url": _url(kind, org_id, row_id), "record": record,
-            "editable_fields": ["name", "content", "folder_id"] if kind == "documents" else [f for f in revisions.tracked(kind)[1] if f not in revisions.SECRET_FIELDS]}
+            "editable_fields": [f for f in revisions.tracked(kind)[1] if f not in revisions.SECRET_FIELDS]}
 
 
 @tool(name="docs_agent_update_records", description=(
     "Edit up to 50 records of one kind in one call, e.g. to rename or standardize them. Each change is {record_id, values}; documents accept "
-    "name, content (HTML) and folder_id; other kinds accept the editable_fields from docs_agent_get_record (never password values). "
+    "name, content (HTML), folder_id, version_label, owner, last_reviewed_at and next_review_at (YYYY-MM-DD); other kinds accept the editable_fields from docs_agent_get_record (never password values). "
     "Every change keeps a restorable revision. Confirm bulk changes with the user before calling."))
 async def docs_agent_update_records(kind: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
     await _require_provider_staff()
@@ -172,7 +173,7 @@ async def docs_agent_update_records(kind: str, changes: list[dict[str, Any]]) ->
             if not record_id or not isinstance(values, dict) or not values:
                 raise UserError("Each change needs a record_id and a non-empty values object")
             if kind == "documents":
-                unknown = sorted(set(values) - {"name", "content", "folder_id"})
+                unknown = sorted(set(values) - {"name", "content", "folder_id", *METADATA_FIELDS})
                 if unknown:
                     raise UserError(f"These document fields cannot be edited: {', '.join(unknown)}")
                 arguments: dict[str, Any] = {}
@@ -182,6 +183,9 @@ async def docs_agent_update_records(kind: str, changes: list[dict[str, Any]]) ->
                     arguments["content"] = values["content"]
                 if "folder_id" in values:
                     arguments["folder_id"] = values["folder_id"]
+                details = {key: values[key] for key in METADATA_FIELDS if key in values}
+                if details:
+                    arguments["metadata"] = details
                 await docs_update_document(record_id, **arguments)
                 results.append({"record_id": record_id, "status": "updated", "changed": sorted(values)})
             else:

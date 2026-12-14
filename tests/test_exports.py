@@ -102,7 +102,7 @@ def _seed():
     password.update(docs_secrets.encrypt_with(KEYRING, "org-a", "docs-passwords", "pw-1", {"password": "hunter2", "notes": "secret note"}))
     return {
         "docs-documents": {
-            "doc-1": {"organization_id": "org-a", "name": "Onboarding", "folder_id": "f-1", "content": '<p>Hello <img src="bifrost-attachment:att-1"></p>', "restricted": False, "raw": {"leak": "x"}},
+            "doc-1": {"organization_id": "org-a", "name": "Onboarding", "folder_id": "f-1", "version_label": "2.4", "content": '<p>Hello <img src="bifrost-attachment:att-1"></p>', "restricted": False, "raw": {"leak": "x"}},
             "doc-2": {"organization_id": "org-b", "name": "=SUM(A1)", "content": "<h1>Beta</h1>", "restricted": True},
         },
         "docs-document-folders": {"f-1": {"organization_id": "org-a", "name": "Procedures", "restricted": False}},
@@ -175,6 +175,7 @@ def test_provider_exports_several_organizations_into_one_zip(env):
 
     documents = _csv(archive, "Alpha-Co/documents.csv")
     assert documents[0]["name"] == "Onboarding" and documents[0]["content"].startswith("<p>Hello")
+    assert documents[0]["version_label"] == "2.4"
     assert "raw" not in documents[0]
     beta_documents = _csv(archive, "Beta-LLC/documents.csv")
     assert beta_documents[0]["name"] == "'=SUM(A1)"  # spreadsheet formulas are neutralized

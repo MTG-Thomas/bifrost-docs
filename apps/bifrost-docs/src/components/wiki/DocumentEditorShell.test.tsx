@@ -11,9 +11,9 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
-function Shell({ dirty = false, saving = false, onSave = vi.fn(), onCancel = vi.fn(), initialTitle = "Runbook" }: { dirty?: boolean; saving?: boolean; onSave?: () => void; onCancel?: () => void; initialTitle?: string }) {
+function Shell({ dirty = false, saving = false, imageBusy = false, onSave = vi.fn(), onCancel = vi.fn(), initialTitle = "Runbook" }: { dirty?: boolean; saving?: boolean; imageBusy?: boolean; onSave?: () => void; onCancel?: () => void; initialTitle?: string }) {
   const [title, setTitle] = useState(initialTitle);
-  return <DocumentEditorShell heading="Editing" title={title} onTitleChange={setTitle} dirty={dirty || title !== initialTitle} saving={saving} saveLabel="Save"
+  return <DocumentEditorShell imageBusy={imageBusy} heading="Editing" title={title} onTitleChange={setTitle} dirty={dirty || title !== initialTitle} saving={saving} saveLabel="Save"
     onSave={onSave} onCancel={onCancel} properties={<label>Folder<select aria-label="Folder" /></label>} notices={<p>Notice</p>}
     editor={<div className="ProseMirror" tabIndex={-1} aria-label="Document content" contentEditable suppressContentEditableWarning />} />;
 }
@@ -30,6 +30,12 @@ describe("DocumentEditorShell", () => {
     expect(onSave).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(window, { key: "s" });
     expect(onSave).toHaveBeenCalledTimes(2);
+
+    view.rerender(<Shell onSave={onSave} imageBusy />);
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Adding images…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
 
     view.rerender(<Shell onSave={onSave} saving />);
     fireEvent.keyDown(window, { key: "s", ctrlKey: true });
@@ -60,6 +66,11 @@ describe("DocumentEditorShell", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(onCancel).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Runbook v2");
+
+    const handled = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    handled.preventDefault();
+    fireEvent(window, handled);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "Escape" });
     dialog = screen.getByRole("dialog", { name: "Discard your changes?" });

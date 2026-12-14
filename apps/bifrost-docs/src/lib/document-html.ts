@@ -21,6 +21,9 @@ function cleanStyle(element: HTMLElement) {
     if (/^background(-color)?$/i.test(property) && KEEP_BACKGROUND_TAGS.has(element.tagName)) {
       return !/:\s*(#fff(fff)?|white|transparent|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))\s*(!important)?\s*$/i.test(part);
     }
+    // Text colors are an explicit editor feature, not imported typography.
+    // Keep them only when the editor's data marker identifies the intent.
+    if (/^color$/i.test(property) && element.tagName === "SPAN" && element.hasAttribute("data-text-color")) return true;
     return !DROP_STYLE.test(property);
   });
   if (kept.length) element.setAttribute("style", kept.join("; "));
@@ -109,7 +112,7 @@ export function normalizeDocumentHtml(root: DocumentFragment | HTMLElement, titl
 
   const headings: ReaderHeading[] = [];
   const seen = new Map<string, number>();
-  root.querySelectorAll<HTMLElement>("h1, h2, h3").forEach((heading, index) => {
+  root.querySelectorAll<HTMLElement>("h1, h2, h3, h4").forEach((heading, index) => {
     const text = (heading.textContent ?? "").replace(/\s+/g, " ").trim();
     if (!text) return;
     // Keep authored anchors so imported in-document links still resolve.
