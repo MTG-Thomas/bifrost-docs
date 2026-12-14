@@ -151,6 +151,24 @@ async def _type(organization_id: str, type_id: str) -> dict[str, Any]:
     return _data(row)
 
 
+async def compatible_traits(existing: dict, target_type: str) -> dict:
+    """Carry only values that are editable and valid in both type definitions."""
+    source_keys = await public_trait_keys(existing["flexible_asset_type_id"])
+    target = await tables.get(TYPES_TABLE, target_type)
+    fields, protected, _ = _schema(_data(target).get("fields"))
+    carried = {}
+    for key, value in (existing.get("traits") or {}).items():
+        field = fields.get(key)
+        if key not in source_keys or key in protected or not field or field["kind"] not in _EDITABLE_TYPES:
+            continue
+        try:
+            _validate_value(field, value)
+        except UserError:
+            continue
+        carried[key] = value
+    return carried
+
+
 async def validate_asset(organization_id: str, existing: dict, changes: dict, *, restore: bool = False) -> dict:
     """Validate an authored asset write and return changes with merged traits.
 

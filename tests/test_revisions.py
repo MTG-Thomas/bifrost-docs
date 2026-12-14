@@ -24,7 +24,7 @@ class RecordTables:
 
     async def query(self, table, where, limit, **_):
         rows = [SimpleNamespace(id=k, data=dict(data)) for (t, k), data in self.rows.items()
-                if t == table and all(data.get(f) == v for f, v in where.items())]
+                if t == table and all(data.get(f) in v["in"] if isinstance(v, dict) else data.get(f) == v for f, v in where.items())]
         return SimpleNamespace(documents=rows[:limit])
 
     async def upsert(self, table, row_id, data, **_):
@@ -71,7 +71,7 @@ def env(monkeypatch, revision_store):
     store.history = revision_store
 
     async def organizations():
-        return {"organizations": [{"id": ctx.org_id}]}
+        return {"organizations": [{"id": "org-a"}, {"id": "org-b"}]}
 
     monkeypatch.setattr(writes, "docs_list_organizations", organizations)
     for module in (writes, journal, asset_traits, revision_workflows):
@@ -173,49 +173,49 @@ def test_history_is_capped_per_record(env) -> None:
     assert len(env.revisions.rows) == revisions.KEEP_PER_RECORD
 
 
-def bind(env, enabled=True):
+def provider(env):
     env.ctx.organization.is_provider = True
-    try:
-        asyncio.run(writes.docs_set_record_source(env.ctx.org_id, "rmm", "user-1", enabled))
-    finally:
-        env.ctx.organization.is_provider = False
+
+
+def item(values, kind="configurations", org="org-a", sid="42"):
+    return {"kind": kind, "source_id": sid, "organization_id": org, "values": values}
 
 
 def sync(values, kind="configurations", org="org-a", source="rmm"):
-    return asyncio.run(writes.docs_upsert_record(kind, org, source, "42", values))
+    result = asyncio.run(writes.docs_upsert_records(source, [item(values, kind, org)]))["results"][0]
+    if result["outcome"] == "failed":
+        raise docs_access.UserError(result["error"])
+    return result
 
 
-def test_external_authorization_and_org_isolation(env):
+def test_provider_only_and_org_move(env):
     with pytest.raises(docs_access.UserError, match="provider"):
-        asyncio.run(writes.docs_set_record_source("org-a", "rmm", "user-1", True))
-    with pytest.raises(docs_access.UserError, match="authorized"):
         sync({"name": "Device"})
-    bind(env)
+    provider(env)
     for source in ("it-glue", "bifrost", "ITGlue", "manual"):
         with pytest.raises(docs_access.UserError, match="reserved"):
             sync({"name": "Device"}, source=source)
     with pytest.raises(docs_access.UserError, match="unavailable"):
-        sync({"name": "Device"}, org="org-b")
-    a = sync({"name": "Device"})
-    bind(env, False)
-    with pytest.raises(docs_access.UserError, match="authorized"):
-        sync({"name": "Changed"})
-    env.ctx.org_id = "org-b"
-    bind(env)
-    b = sync({"name": "Device"}, org="org-b")
-    assert a["record_id"] != b["record_id"]
+        sync({"name": "Device"}, org="org-z")
+    a = sync({"name": "Device", "configuration_type_name": "Laptop"})
+    b = sync({"configuration_type_name": "Desktop"}, org="org-b")
+    assert a["record_id"] == b["record_id"]
+    assert b["changed"] == ["Type", "Organization"]
+    assert env.store.rows["docs-configurations", a["record_id"]]["organization_id"] == "org-b"
+    assert sync({}, org="org-b")["outcome"] == "unchanged"
+    assert sync({"name": "Other"}, source="other")["record_id"] != b["record_id"]
 
 
 def test_concurrent_creation_replay_and_partial_update(env):
-    bind(env)
+    provider(env)
     values = {"name": "Device", "hostname": "desk", "is_enabled": False, "notes": "Private notes",
               "installed_at": "2026-01-01", "interfaces": [{"n": 1}, {"n": 0}]}
 
     async def together():
-        return await asyncio.gather(*(writes.docs_upsert_record("configurations", "org-a", "rmm", "42", values)
+        return await asyncio.gather(*(writes.docs_upsert_records("rmm", [item(values)])
                                       for _ in range(2)))
 
-    first, second = asyncio.run(together())
+    first, second = [r["results"][0] for r in asyncio.run(together())]
     assert first["record_id"] == second["record_id"]
     assert sorted([first["outcome"], second["outcome"]]) == ["created", "unchanged"]
     assert len(env.revisions.rows) == 1
@@ -226,7 +226,7 @@ def test_concurrent_creation_replay_and_partial_update(env):
     assert sync({"primary_ip": "192.0.2.33"})["changed"] == ["Primary IP"]
     row = env.store.rows["docs-configurations", first["record_id"]]
     assert row["notes"] == "Private notes" and row["is_enabled"] is False
-    assert [a["event_type"] for a in env.store.audits] == ["record_source.granted", "record.created", "record.updated"]
+    assert [a["event_type"] for a in env.store.audits] == ["record.created", "record.updated"]
     assert env.store.audits[-1]["metadata"] == {"fields": ["Primary IP"], "source": "rmm"}
     assert "Private notes" not in str(env.store.audits)
     assert sync({"primary_ip": None})["outcome"] == "updated"
@@ -234,22 +234,20 @@ def test_concurrent_creation_replay_and_partial_update(env):
 
 
 def test_failed_audit_replays_once(env):
-    bind(env)
+    provider(env)
     env.store.fail_audit = True
-    with pytest.raises(RuntimeError, match="offline"):
+    with pytest.raises(docs_access.UserError, match="interrupted"):
         sync({"name": "Device"})
     assert len(env.revisions.rows) == 1
     env.store.fail_audit = False
     assert sync({"name": "Device"})["outcome"] == "unchanged"
     assert len(env.revisions.rows) == 1
-    assert [a["event_type"] for a in env.store.audits] == ["record_source.granted", "record.created"]
+    assert [a["event_type"] for a in env.store.audits] == ["record.created"]
     assert not any(v.get("purpose") in ("lock", "pending") for v in env.store.rows.values())
 
 
 def test_collision_ambiguous_legacy_and_archived(env):
-    bind(env)
-    with pytest.raises(docs_access.UserError, match="Possible existing"):
-        sync({"name": "Device", "hostname": "fw-01"})
+    provider(env)
     row = env.store.rows["docs-configurations", "cfg-1"]
     row.update(source_system="rmm", source_id="42")
     assert sync({"name": "Device"})["record_id"] == "cfg-1"
@@ -275,7 +273,7 @@ def test_manual_create_replay_and_identity(env):
 
 
 def test_custom_asset_history_preserves_hidden_and_restores_optional_fields(env):
-    bind(env)
+    provider(env)
     kind = "flexible-assets"
     env.store.rows[asset_traits.TYPES_TABLE, "type-a"] = {"active": True, "fields": [
         {"key": "model", "name": "Model", "type": "text", "required": True},
@@ -302,23 +300,25 @@ def test_custom_asset_history_preserves_hidden_and_restores_optional_fields(env)
         sync({"traits": {"secret": "replacement"}}, kind)
 
 
-def test_sync_rechecks_permissions_and_restrictions(env, docs_roles, docs_grants):
-    bind(env)
+def test_sync_rechecks_permissions_and_restrictions(env, docs_roles, monkeypatch):
+    provider(env)
     rid = sync({"name": "Device"})["record_id"]
     docs_roles.members["role-admin"] = set()
     env.store.rows["docs-configurations", rid]["restricted"] = True
     with pytest.raises(docs_access.UserError):
         sync({"name": "Changed"})
     env.store.rows["docs-configurations", rid]["restricted"] = False
-    docs_grants.type_keys = ["documents"]
-    with pytest.raises(docs_access.UserError, match="access"):
+    async def limited():
+        return {"documents"}, None
+    monkeypatch.setattr(docs_access, "staff_scope", limited)
+    with pytest.raises(docs_access.UserError, match="unavailable"):
         sync({"name": "Changed"})
     assert env.store.rows["docs-configurations", rid]["name"] == "Device"
 
 
 @pytest.mark.parametrize("boundary", ["record", "revision", "audit_ack", "cleanup"])
 def test_interrupted_write_retry(env, monkeypatch, boundary):
-    bind(env)
+    provider(env)
     rid = sync({"name": "Device"})["record_id"]
     method = {"record": "update", "revision": "upsert", "audit_ack": "upsert", "cleanup": "delete_document"}[boundary]
     original = getattr(env.store, method)
@@ -328,16 +328,94 @@ def test_interrupted_write_retry(env, monkeypatch, boundary):
             raise RuntimeError("interrupted")
         result = await original(table, row_id, *args, **kwargs)
         if (boundary == "audit_ack" and table == journal.AUDIT) or (
-            boundary == "cleanup" and row_id == journal.key("pending", "org-a", "configurations", rid)
+            boundary == "cleanup" and row_id == journal.key("pending", rid)
         ):
             raise RuntimeError("interrupted")
         return result
 
     monkeypatch.setattr(env.store, method, interrupted)
-    with pytest.raises(RuntimeError, match="interrupted"):
+    with pytest.raises(docs_access.UserError, match="interrupted"):
         sync({"name": "Changed"})
     monkeypatch.setattr(env.store, method, original)
     sync({"name": "Changed"})
     assert len(env.revisions.rows) == 2
     assert [a["event_type"] for a in env.store.audits].count("record.updated") == 1
     assert env.store.rows["docs-configurations", rid]["name"] == "Changed"
+
+
+def test_batch_replay_uses_bulk_queries_and_no_writes(env, monkeypatch):
+    provider(env)
+    batch = [item({"name": f"Device {i}"}, org="org-a" if i % 2 else "org-b", sid=str(i)) for i in range(100)]
+    created = asyncio.run(writes.docs_upsert_records("rmm", batch))
+    assert created["created"] == 100
+    writes_before = env.store.writes
+    queries = []
+    original = env.store.query
+
+    async def query(table, **kwargs):
+        queries.append(table)
+        return await original(table, **kwargs)
+
+    monkeypatch.setattr(env.store, "query", query)
+    replay = asyncio.run(writes.docs_upsert_records("rmm", batch))
+    assert replay["unchanged"] == 100
+    assert env.store.writes == writes_before
+    assert len(queries) == 3
+    assert [r["source_id"] for r in replay["results"]] == [str(i) for i in range(100)]
+    with pytest.raises(docs_access.UserError, match="100"):
+        asyncio.run(writes.docs_upsert_records("rmm", batch + batch))
+
+
+def test_mixed_results_and_duplicate_keys(env):
+    provider(env)
+    batch = [item({"name": "A"}), item({"name": "B"}, org="org-b"), item({"name": "C"}, sid="3"),
+             item({"name": "Denied"}, sid="4", org="org-c"), item({"restricted": True}, sid="5")]
+    result = asyncio.run(writes.docs_upsert_records("rmm", batch))
+    assert result["created"] == 1 and result["failed"] == 4
+    assert result["results"][2]["outcome"] == "created"
+    assert len(env.store.audits) == 1
+
+
+def test_cross_kind_conversion_recovery_and_retype(env, monkeypatch):
+    provider(env)
+    rid = sync({"name": "Edge", "is_enabled": False})["record_id"]
+    for type_id in ("switch", "firewall"):
+        env.store.rows[asset_traits.TYPES_TABLE, type_id] = {"active": True, "fields": [
+            {"key": "model", "name": "Model", "type": "text", "required": True},
+        ]}
+    values = {"flexible_asset_type_id": "switch", "traits": {"model": "ABC"}}
+    original = env.store.delete_document
+
+    async def interrupted(table, row_id, **kwargs):
+        if table == "docs-configurations":
+            raise RuntimeError("connection lost")
+        return await original(table, row_id, **kwargs)
+
+    monkeypatch.setattr(env.store, "delete_document", interrupted)
+    with pytest.raises(docs_access.UserError, match="interrupted"):
+        sync(values, "flexible-assets", "org-b")
+    monkeypatch.setattr(env.store, "delete_document", original)
+    assert sync(values, "flexible-assets", "org-b")["record_id"] == rid
+    assert ("docs-configurations", rid) not in env.store.rows
+    asset = env.store.rows["docs-flexible-assets", rid]
+    assert asset["organization_id"] == "org-b" and asset["is_enabled"] is False and asset["name"] == "Edge"
+    assert len(env.store.audits) == 2
+    assert sync({"flexible_asset_type_id": "firewall"}, "flexible-assets", "org-b")["record_id"] == rid
+    assert asset["flexible_asset_type_id"] == "firewall" and asset["traits"] == {"model": "ABC"}
+    assert sync({"configuration_type_name": "Router"}, org="org-b")["record_id"] == rid
+    assert ("docs-flexible-assets", rid) not in env.store.rows
+    assert env.store.rows["docs-configurations", rid]["name"] == "Edge"
+
+
+@pytest.mark.parametrize("allowed", [{"org-a"}, {"org-b"}])
+def test_transfer_checks_both_orgs(env, monkeypatch, allowed):
+    provider(env)
+    rid = sync({"name": "Device"})["record_id"]
+
+    async def limited():
+        return None, allowed
+
+    monkeypatch.setattr(docs_access, "staff_scope", limited)
+    with pytest.raises(docs_access.UserError, match="unavailable"):
+        sync({}, org="org-b")
+    assert env.store.rows["docs-configurations", rid]["organization_id"] == "org-a"

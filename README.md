@@ -36,8 +36,8 @@ syncing until you cut over.
 - **Custom assets.** Provider administrators define types once in Settings → Custom asset
   types. Start blank, use a Firewall or Network switch template, or import a
   [JSON definition](docs/ASSET_TYPE_TEMPLATES_SCOPE.md). Each organization keeps its own records and access grants.
-- **Record sync.** An authorized workflow can [create or update records](docs/RECORD_UPSERT_SCOPE.md)
-  by external ID. Configuration and custom asset edits keep the previous version in History.
+- **Record sync.** A provider workflow can [sync batches of up to 100 records](docs/RECORD_UPSERT_SCOPE.md)
+  by source system and external ID. Configuration and custom asset edits keep the previous version in History.
   The audit trail shows who changed which fields and the source of the change.
 - **Organization home pages.** Each organization has a dashboard of tiles. Other Solutions,
   workflows and agents can publish their own tiles; see [docs/DASH_TILES.md](docs/DASH_TILES.md).

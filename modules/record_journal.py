@@ -22,7 +22,7 @@ def key(*parts: str) -> str:
 @asynccontextmanager
 async def exclusive(org: str, kind: str, record_id: str):
     # Insert is create-only. Never steal an existing lock based on a client clock.
-    lock = key("lock", org, kind, record_id)
+    lock = key("lock", record_id) if kind in {"configurations", "flexible-assets"} else key("lock", org, kind, record_id)
     for delay in (0.05, 0.15, 0.3, 0.5, None):
         try:
             await tables.insert(JOURNAL, {
@@ -43,7 +43,7 @@ async def exclusive(org: str, kind: str, record_id: str):
 
 
 async def pending(org: str, kind: str, record_id: str) -> dict:
-    row = await tables.get(JOURNAL, key("pending", org, kind, record_id), scope=org)
+    row = await tables.get(JOURNAL, key("pending", record_id), scope=org)
     return row.data["payload"] if row else {}
 
 
@@ -51,17 +51,25 @@ async def finish(org: str, kind: str, record_id: str, operation: dict, current: 
     """Replay only committed writes. The operation ID was saved with the target in one row write."""
     token = operation["token"]
     if current.get("docs_write_id") == token:
+        previous_table = operation.get("previous_table")
+        if previous_table:
+            old = await tables.get(previous_table, record_id, scope=operation["revision"]["organization_id"])
+            if old:
+                if old.data.get("docs_write_id") != operation["previous"]:
+                    raise UserError("An interrupted conversion needs review.")
+                if await tables.delete_document(previous_table, record_id, scope=operation["revision"]["organization_id"]) is False:
+                    raise UserError("Retry the interrupted conversion.")
         # Distinct IDs make both effects idempotent even on lost acknowledgements.
-        await tables.upsert(revisions.REVISIONS_TABLE, key("revision", token), operation["revision"], scope=org)
+        await tables.upsert(revisions.REVISIONS_TABLE, key("revision", token), operation["revision"], scope=operation["revision"]["organization_id"])
         await tables.upsert(AUDIT, key("audit", token), operation["audit"], scope=org)
-        await revisions._prune(record_id, org)
+        await revisions._prune(record_id, operation["revision"]["organization_id"])
     elif current.get("docs_write_id") != operation["previous"]:
         raise UserError("An interrupted change needs review before this record can be written.")
-    await tables.delete_document(JOURNAL, key("pending", org, kind, record_id), scope=org)
+    await tables.delete_document(JOURNAL, key("pending", record_id), scope=org)
 
 
 async def commit(kind: str, org: str, record_id: str, prior: dict, patch: dict,
-                 changed: list[str], action: str, source: str) -> None:
+                 changed: list[str], action: str, source: str, *, previous_kind: str | None = None) -> None:
     """Must be called under exclusive(), after recovery and authorization."""
     table, _ = revisions.tracked(kind)
     token = str(uuid.uuid4())
@@ -69,20 +77,23 @@ async def commit(kind: str, org: str, record_id: str, prior: dict, patch: dict,
     actor, _ = docs_access._identity()
     name = getattr(context, "name", None) if str(getattr(context, "user_id", "")) == actor else None
     verb = {"create": "created", "edit": "updated", "restore": "restored"}[action]
-    snapshot = revisions.snapshot(kind, patch if action == "create" else prior)
+    previous_kind = previous_kind or kind
+    previous_org = prior.get("organization_id", org)
+    snapshot = revisions.snapshot(previous_kind, patch if action == "create" else prior)
     audit_fields = list(changed)
-    if kind == "flexible-assets":
+    if previous_kind == "flexible-assets":
         keys = await public_trait_keys(snapshot["flexible_asset_type_id"])
-        old = prior.get("traits") or {}
-        new = patch.get("traits") or {}
         snapshot["traits"] = {k: v for k, v in (snapshot.get("traits") or {}).items() if k in keys}
-        if "Fields" in audit_fields:
-            audit_fields.remove("Fields")
-            audit_fields.extend(f"traits.{k}" for k in sorted(keys) if old.get(k) != new.get(k) or (k in old) != (k in new))
+    if kind == "flexible-assets" and "Fields" in audit_fields:
+        keys = await public_trait_keys(patch.get("flexible_asset_type_id") or prior["flexible_asset_type_id"])
+        old, new = prior.get("traits") or {}, patch.get("traits") or {}
+        audit_fields.remove("Fields")
+        audit_fields.extend(f"traits.{k}" for k in sorted(keys) if old.get(k) != new.get(k) or (k in old) != (k in new))
     operation = {
         "token": token, "previous": prior.get("docs_write_id"),
+        "previous_table": revisions.tracked(previous_kind)[0] if previous_kind != kind else None,
         "revision": {
-            "organization_id": org, "kind": kind, "record_id": record_id,
+            "organization_id": previous_org, "kind": previous_kind, "record_id": record_id,
             "action": action, "created_at": now, "actor_id": actor, "actor_name": name,
             "values": snapshot,
         },
@@ -96,9 +107,9 @@ async def commit(kind: str, org: str, record_id: str, prior: dict, patch: dict,
     await tables.insert(JOURNAL, {
         "purpose": "pending", "organization_id": org, "kind": kind,
         "record_id": record_id, "created_at": now, "payload": operation,
-    }, id=key("pending", org, kind, record_id), scope=org)
+    }, id=key("pending", record_id), scope=org)
     data = {**patch, "docs_write_id": token}
-    if action == "create":
+    if action == "create" or previous_kind != kind:
         await tables.insert(table, data, id=record_id, scope=org)
     else:
         if await tables.update(table, record_id, data, scope=org) is None:

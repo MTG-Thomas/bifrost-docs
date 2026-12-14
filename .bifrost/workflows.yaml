@@ -881,17 +881,6 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 120
-  b57a59d4-2edb-44de-8680-69c9de716aea:
-    id: b57a59d4-2edb-44de-8680-69c9de716aea
-    name: docs_set_record_source
-    path: functions/record_writes.py
-    function_name: docs_set_record_source
-    type: workflow
-    description: "Bind or revoke a record sync source for one organization and caller."
-    category: Bifrost Docs
-    access_level: role_based
-    role_names: ["Bifrost Docs Administrator"]
-    timeout_seconds: 120
   6d1e13ce-21ee-4678-8b3f-e220920116ee:
     id: 6d1e13ce-21ee-4678-8b3f-e220920116ee
     name: docs_create_record
@@ -905,12 +894,12 @@ workflows:
     timeout_seconds: 120
   4cc8b26c-72e0-416e-8d53-ab4d89943ff4:
     id: 4cc8b26c-72e0-416e-8d53-ab4d89943ff4
-    name: docs_upsert_record
+    name: docs_upsert_records
     path: functions/record_writes.py
-    function_name: docs_upsert_record
+    function_name: docs_upsert_records
     type: workflow
-    description: "Sync a configuration or custom asset by an authorized external identity."
+    description: "Sync a batch of configurations and custom assets by source system and source ID."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
-    timeout_seconds: 120
+    timeout_seconds: 600

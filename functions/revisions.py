@@ -114,6 +114,9 @@ async def docs_list_revisions(kind: str, record_id: str) -> dict[str, Any]:
     newer = revisions.snapshot(kind, data)  # each revision is compared with the state that replaced it
     for revision_id, revision in rows:
         values = revision.get("values") if isinstance(revision.get("values"), dict) else {}
+        if revision.get("kind") != kind or (kind == "flexible-assets" and
+                values.get("flexible_asset_type_id") != data.get("flexible_asset_type_id")):
+            continue
         items.append({
             "id": revision_id,
             "created_at": revision.get("created_at"),

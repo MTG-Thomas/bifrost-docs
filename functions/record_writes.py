@@ -1,7 +1,10 @@
 """Guarded configuration and custom asset writes shared by the app and integrations."""
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+from collections import Counter, defaultdict
 import re
 from datetime import datetime, timezone
 from ipaddress import ip_address
@@ -11,7 +14,7 @@ from bifrost import UserError, tables, workflow
 
 from functions.catalog import docs_list_organizations
 from modules import docs_access, record_journal as journal, revisions
-from modules.asset_traits import validate_asset
+from modules.asset_traits import compatible_traits, validate_asset
 
 KINDS = {"configurations", "flexible-assets"}
 DATES = {"installed_at", "purchased_at", "warranty_expires_at"}
@@ -38,36 +41,6 @@ async def _organization(value: str) -> str:
     if not any(item["id"] == org for item in choices):
         raise UserError("Organization unavailable")
     return org
-
-
-@workflow(name="docs_set_record_source", description="Bind or revoke a record sync source for one organization and caller.", category="Bifrost Docs")
-async def docs_set_record_source(organization_id: str, source_system: str, actor_id: str, enabled: bool) -> dict[str, Any]:
-    await docs_access.require_provider_admin("Managing record sources")
-    org = await _organization(organization_id)
-    source = _source(source_system)
-    actor = _text(actor_id, "actor_id")
-    if type(enabled) is not bool:
-        raise UserError("enabled must be true or false")
-    binding = journal.key("binding", org, source, actor)
-    await tables.upsert(journal.JOURNAL, binding, {
-        "purpose": "binding", "organization_id": org, "created_at": revisions._now(),
-        "payload": {"source": source, "actor": actor, "enabled": enabled},
-    }, scope=org)
-    await tables.insert(journal.AUDIT, {
-        "organization_id": org, "entity_type": "record-source", "entity_id": binding,
-        "event_type": "record_source.granted" if enabled else "record_source.revoked",
-        "actor": docs_access._identity()[0], "occurred_at": revisions._now(),
-        "summary": f"{'Authorized' if enabled else 'Revoked'} {source} for {actor}",
-        "metadata": {"source": source},
-    }, scope=org)
-    return {"source_system": source, "actor_id": actor, "enabled": enabled}
-
-
-async def _require_binding(org: str, source: str) -> None:
-    actor = docs_access._identity()[0]
-    row = await tables.get(journal.JOURNAL, journal.key("binding", org, source, actor), scope=org)
-    if not actor or not row or row.data.get("payload") != {"source": source, "actor": actor, "enabled": True}:
-        raise UserError("This caller is not authorized for this integration source")
 
 
 def _date(value: Any, field: str) -> str:
@@ -117,27 +90,14 @@ async def _clean(kind: str, org: str, existing: dict, values: dict, *, restore: 
     return changes
 
 
-async def _check_collision(org: str, table: str, record_id: str, values: dict) -> None:
-    # Never adopt an existing record based on a display name or network address.
-    for field in ("serial_number", "hostname"):
-        if not values.get(field):
-            continue
-        matches = await tables.query(table, where={"organization_id": org, field: values[field]},
-                                     scope=org, limit=2)
-        if any(str(item.id) != record_id for item in matches.documents):
-            raise UserError("Possible existing device. Review its source mapping before importing.")
-
-
 async def _write(kind: str, org: str, record_id: str, values: dict, *, action: str = "edit",
-                 identity: dict | None = None, native: bool = False) -> dict:
+                 identity: dict | None = None) -> dict:
     table = revisions.tracked(kind)[0]
     source = identity["source_system"] if identity else "bifrost"
     if "flexible_asset_type_id" in values:
         _text(values["flexible_asset_type_id"], "asset type")
 
     async def prepare():
-        if identity and not native:
-            await _require_binding(org, source)
         row = await tables.get(table, record_id, scope=org)
         before = row.data if row else {}
         if row:
@@ -157,9 +117,7 @@ async def _write(kind: str, org: str, record_id: str, values: dict, *, action: s
             if not requested:
                 return before, {}, []
         patch = await _clean(kind, org, before, requested, restore=action == "restore")
-        if not row and identity and not native and kind == "configurations":
-            await _check_collision(org, table, record_id, patch)
-        if row and native and revisions.changed_fields(kind, before, {**before, **patch}):
+        if row and identity and revisions.changed_fields(kind, before, {**before, **patch}):
             raise UserError("This creation request already completed. Refresh before editing.")
         return before, patch, revisions.changed_fields(kind, before, {**before, **patch})
 
@@ -171,6 +129,8 @@ async def _write(kind: str, org: str, record_id: str, values: dict, *, action: s
         before, patch, changed = await prepare()
         pending = await journal.pending(org, kind, record_id)
         if pending:
+            if pending["audit"]["organization_id"] != org or pending["audit"]["entity_type"] != kind:
+                raise UserError("Retry the interrupted sync before editing this record.")
             await journal.finish(org, kind, record_id, pending, before)
         if not changed:
             return {"record_id": record_id, "outcome": "unchanged", "changed": []}
@@ -179,8 +139,6 @@ async def _write(kind: str, org: str, record_id: str, values: dict, *, action: s
             patch.update(identity or {}, organization_id=org, archived=False, restricted=False,
                          source_updated_at=revisions._now())
             patch.setdefault("is_enabled", True)
-        elif identity:
-            patch["source_updated_at"] = revisions._now()
         await journal.commit(kind, org, record_id, before, patch, changed, action, source)
         return {"record_id": record_id, "outcome": "created" if not before else "updated", "changed": changed}
 
@@ -192,23 +150,167 @@ async def docs_create_record(kind: str, organization_id: str, request_id: str, v
         raise UserError("Expected a configuration or custom asset")
     org = await _organization(organization_id)
     source_id = journal.key("native", org, kind, docs_access._identity()[0], _text(request_id, "request_id"))
-    return await _write(kind, org, journal.key("record", source_id), values, native=True,
+    return await _write(kind, org, journal.key("record", source_id), values,
                         identity={"source_system": "bifrost", "source_id": source_id})
 
 
-@workflow(name="docs_upsert_record", description="Sync a configuration or custom asset by an authorized external identity.", category="Bifrost Docs")
-async def docs_upsert_record(kind: str, organization_id: str, source_system: str, source_id: str,
-                             values: dict[str, Any]) -> dict[str, Any]:
-    await docs_access.require_editor("Syncing a record")
-    if kind not in KINDS or not isinstance(values, dict):
-        raise UserError("Expected a configuration or custom asset")
-    org = await _organization(organization_id)
+async def _lookup(source: str, ids: list[str]) -> dict:
+    """Resolve source identities across both tables, independent of organization."""
+    matches = defaultdict(list)
+    for kind in sorted(KINDS):
+        cursor = None
+        while True:
+            rows = await tables.query(revisions.tracked(kind)[0],
+                                      where={"source_system": source, "source_id": {"in": ids}},
+                                      limit=500, after_document_id=cursor, skip_count=True)
+            for row in rows.documents:
+                matches[row.data["source_id"]].append((kind, str(row.id), row.data))
+            if len(rows.documents) < 500:
+                break
+            cursor = str(rows.documents[-1].id)
+    return matches
+
+
+async def _sync_one(source, item, matches, pending_ids, orgs, types):
+    source_id = item["source_id"]
+    kind, org, values = item["kind"], item["organization_id"], item["values"]
+    identity = {"source_system": source, "source_id": source_id}
+    ids = {row_id for _, row_id, _ in matches}
+    if len(ids) > 1:
+        raise UserError("Ambiguous source identity")
+    rid = next(iter(ids), journal.key("external", source, source_id))
+
+    async def authorize(row_kind, data):
+        if data.get("organization_id") not in orgs or data.get("archived") or not docs_access.type_allowed(
+                types, row_kind, data.get("flexible_asset_type_id")):
+            raise UserError("Record unavailable")
+        await docs_access.require_unrestricted_or_admin(data, "This record")
+
+    async def prepare(rows):
+        if len(rows) > 1:
+            raise UserError("Ambiguous source identity")
+        previous_kind, _, before = rows[0] if rows else (kind, rid, {})
+        if before:
+            await authorize(previous_kind, before)
+        conversion = previous_kind != kind
+        retype = (kind == "flexible-assets" and "flexible_asset_type_id" in values
+                  and values["flexible_asset_type_id"] != before.get("flexible_asset_type_id"))
+        target_type = values.get("flexible_asset_type_id", before.get("flexible_asset_type_id"))
+        if not docs_access.type_allowed(types, kind, target_type):
+            raise UserError("Record unavailable")
+        if conversion or retype:
+            # Validate against the destination schema. Preserve shared properties.
+            requested = {k: before[k] for k in ("name", "is_enabled") if before.get(k) is not None}
+            requested.update(values)
+            if retype and not conversion and before and isinstance(values.get("traits", {}), dict):
+                carried = await compatible_traits(before, target_type)
+                requested["traits"] = {**carried, **values.get("traits", {})}
+            patch = await _clean(kind, org, {}, requested)
+        elif values or not before:
+            patch = await _clean(kind, org, before, values)
+        else:
+            patch = {}
+        changed = revisions.changed_fields(kind, before, {**before, **patch})
+        if conversion:
+            changed.append("Record kind")
+        if before and before["organization_id"] != org:
+            changed.append("Organization")
+        return previous_kind, before, patch, changed
+
+    unchanged = {"record_id": rid, "outcome": "unchanged", "changed": []}
+    if matches and rid not in pending_ids and not (await prepare(matches))[-1]:
+        return unchanged
+    async with journal.exclusive(org, kind, rid):
+        # A concurrent sync can move the row to either table while this batch waits.
+        current = {}
+        for candidate in sorted(KINDS):
+            row = await tables.get(revisions.tracked(candidate)[0], rid)
+            if row:
+                if any(row.data.get(k) != v for k, v in identity.items()):
+                    raise UserError("Record identity conflict")
+                await authorize(candidate, row.data)
+                current[candidate] = row.data
+        pending = await journal.pending(org, kind, rid)
+        if pending:
+            target = pending["audit"]["entity_type"]
+            destination = pending["audit"]["organization_id"]
+            if destination not in orgs or pending["revision"]["organization_id"] not in orgs:
+                raise UserError("Record unavailable")
+            saved = current.get(target)
+            if saved is None and pending.get("previous_table"):
+                saved = current.get(pending["revision"]["kind"])
+            await journal.finish(destination, target, rid, pending, saved or {})
+            if pending.get("previous_table") and target in current:
+                current.pop(pending["revision"]["kind"], None)
+        if matches and not current:
+            raise UserError("Record changed during sync. Retry this record.")
+        previous_kind, before, patch, changed = await prepare([(k, rid, v) for k, v in current.items()])
+        if not changed:
+            return unchanged
+        if not before or previous_kind != kind:
+            patch.update(identity, archived=False, restricted=before.get("restricted", False))
+            patch.setdefault("is_enabled", True)
+        patch.update(organization_id=org, source_updated_at=revisions._now())
+        await journal.commit(kind, org, rid, before, patch, changed, "edit" if before else "create",
+                             source, previous_kind=previous_kind)
+        return {"record_id": rid, "outcome": "updated" if before else "created", "changed": changed}
+
+
+@workflow(name="docs_upsert_records", description="Sync a batch of configurations and custom assets by source system and source ID.", category="Bifrost Docs")
+async def docs_upsert_records(source_system: str, records: list[dict[str, Any]]) -> dict[str, Any]:
+    await docs_access.require_editor("Syncing records")
+    if not docs_access.caller_is_provider():
+        raise UserError("Record sync requires a provider caller")
     source = _source(source_system)
-    await _require_binding(org, source)
-    identity = {"source_system": source, "source_id": _text(source_id, "source_id")}
-    rows = await tables.query(revisions.tracked(kind)[0], scope=org,
-                              where={"organization_id": org, **identity}, limit=2)
-    if len(rows.documents) > 1:
-        raise UserError("Ambiguous source identity. Review existing records before retrying.")
-    row_id = str(rows.documents[0].id) if rows.documents else journal.key("external", org, kind, source, identity["source_id"])
-    return await _write(kind, org, row_id, values, identity=identity)
+    if not isinstance(records, list) or not 1 <= len(records) <= 100:
+        raise UserError("Supply between 1 and 100 records")
+    orgs = {item["id"] for item in (await docs_list_organizations())["organizations"]}
+    types, allowed_orgs = await docs_access.staff_scope()
+    if allowed_orgs is not None:
+        orgs &= allowed_orgs
+    items, results = {}, [{} for _ in records]
+    for index, item in enumerate(records):
+        try:
+            if not isinstance(item, dict) or set(item) != {"kind", "organization_id", "source_id", "values"}:
+                raise UserError("Supply kind, organization_id, source_id and values")
+            sid = _text(item["source_id"], "source_id")
+            results[index] = {"source_id": sid}
+            if _text(item["organization_id"], "organization_id") not in orgs:
+                raise UserError("Organization unavailable")
+            if not isinstance(item["kind"], str) or item["kind"] not in KINDS or not isinstance(item["values"], dict):
+                raise UserError("Expected a configuration or custom asset and a values object")
+            if "flexible_asset_type_id" in item["values"]:
+                type_id = _text(item["values"]["flexible_asset_type_id"], "asset type")
+                item = {**item, "values": {**item["values"], "flexible_asset_type_id": type_id}}
+            items[index] = {**item, "source_id": sid, "organization_id": item["organization_id"].strip()}
+        except UserError as error:
+            results[index].update(outcome="failed", error=str(error))
+    counts = Counter(item["source_id"] for item in items.values())
+    for index, item in list(items.items()):
+        if counts[item["source_id"]] > 1:
+            results[index].update(outcome="failed", error="Duplicate source ID in batch")
+            del items[index]
+    matches = await _lookup(source, list(counts)) if items else {}
+    ids = [rid for group in matches.values() for _, rid, _ in group]
+    pending_ids = set()
+    if ids:
+        page = await tables.query(journal.JOURNAL, where={"purpose": "pending", "record_id": {"in": ids}},
+                                  limit=500, skip_count=True)
+        pending_ids = {row.data["record_id"] for row in page.documents}
+    limit = asyncio.Semaphore(4)
+
+    async def apply(index, item):
+        async with limit:
+            try:
+                result = await _sync_one(source, item, matches[item["source_id"]], pending_ids, orgs, types)
+                results[index].update(result)
+            except UserError as error:
+                results[index].update(outcome="failed", error=str(error))
+            except Exception:
+                logging.getLogger(__name__).exception("Sync failed at input index %d", index)
+                results[index].update(outcome="failed", error="Write interrupted. Retry this record.")
+
+    await asyncio.gather(*(apply(i, item) for i, item in items.items()))
+    outcomes = Counter(row["outcome"] for row in results)
+    return {"processed": len(records), **{k: outcomes[k] for k in ("created", "updated", "unchanged", "failed")},
+            "results": results}

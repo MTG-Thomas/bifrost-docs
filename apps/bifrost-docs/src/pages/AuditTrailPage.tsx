@@ -28,8 +28,6 @@ function timeLabel(value: unknown): string {
 const PAGE_SIZE = 50;
 
 const eventLabels: Record<string, string> = {
-  "record_source.granted": "Sync source authorized",
-  "record_source.revoked": "Sync source revoked",
   "record.created": "Record created",
   "record.updated": "Record updated",
   "record.restored": "Record restored",

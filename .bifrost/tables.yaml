@@ -2653,7 +2653,7 @@ tables:
   8d765f90-b828-4f5d-9b27-f9e721e07ee8:
     id: 8d765f90-b828-4f5d-9b27-f9e721e07ee8
     name: docs-record-writes
-    description: Private record sync bindings, per-record locks and pending history writes.
+    description: Private per-record locks and pending history writes.
     schema:
       columns:
       - name: organization_id
