@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RichEditor } from "./RichEditor";
@@ -45,6 +45,29 @@ describe("RichEditor", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(more).toHaveFocus();
     expect(screen.getByText("Mobile draft")).toBeVisible();
+  });
+
+  it("moves less common commands into More when the editor column narrows", async () => {
+    let resize = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    render(<RichEditor label="Content" value="<p>Draft</p>" onChange={vi.fn()} onImageUpload={vi.fn()} />);
+    const bar = await screen.findByRole("toolbar", { name: "Formatting" });
+    bar.style.padding = "6px 8px";
+    bar.style.columnGap = "2px";
+    let width = 830;
+    Object.defineProperty(bar, "clientWidth", { get: () => width });
+    act(resize);
+    expect(screen.getByRole("button", { name: "Insert image" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "More formatting" }));
+    expect(screen.getByRole("menuitem", { name: "Add row" })).toBeVisible();
+    width = 1400;
+    act(resize);
+    expect(screen.queryByRole("button", { name: "More formatting" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add row" })).toBeVisible();
   });
 
   it("renders the toolbar and initial content", async () => {

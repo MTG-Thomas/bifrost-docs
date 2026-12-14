@@ -142,14 +142,8 @@ function ToolButton({
 }
 
 function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }: { editor: Editor; onImageUpload?: (file: File) => Promise<string>; imageBusy: boolean; imageError: string; onInsertFile: (file: File) => void }) {
-  const [compact, setCompact] = useState(() => window.matchMedia?.("(max-width: 640px)").matches ?? false);
-  useEffect(() => {
-    const media = window.matchMedia?.("(max-width: 640px)");
-    if (!media) return;
-    const update = () => setCompact(media.matches);
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const [capacity, setCapacity] = useState(() => window.matchMedia?.("(max-width: 640px)").matches ? 5 : Infinity);
   function pickImage() {
     const input = document.createElement("input");
     input.type = "file";
@@ -207,12 +201,41 @@ function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }:
     { label: "Delete table", icon: Trash2, run: () => editor.chain().focus().deleteTable().run() },
     ...(onImageUpload ? [{ label: imageBusy ? "Uploading image…" : "Insert image", icon: ImageIcon, run: pickImage }] : []),
   ];
-  const core = new Set(["Heading 2", "Bold", "Italic", "Bulleted list", "Set link"]);
+  const commandCount = commands.length;
+  const dividerCount = commands.filter(command => command.separatorBefore).length;
+  useEffect(() => {
+    const bar = toolbar.current;
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      if (!bar.clientWidth) return;
+      const style = getComputedStyle(bar);
+      const gap = parseFloat(style.columnGap) || 0;
+      const width = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const button = bar.querySelector<HTMLElement>(".rich-toolbar-button");
+      const color = bar.querySelector<HTMLElement>(".bds-action-menu__trigger");
+      const slot = (button?.offsetWidth || 44) + gap;
+      const menu = (color?.offsetWidth || 80) + gap;
+      // Full size includes group dividers. Reserve both menu triggers
+      // when overflowing, including room for the slightly wider label.
+      const full = commandCount * slot + dividerCount * (9 + gap) + menu;
+      setCapacity(width >= full ? Infinity : Math.max(0, Math.floor((width - 2 * menu - 8) / slot)));
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(bar);
+    window.addEventListener("resize", update);
+    update();
+    return () => { observer.disconnect(); window.removeEventListener("resize", update); };
+  }, [commandCount, dividerCount]);
+  const priority = ["Bold", "Italic", "Heading 2", "Bulleted list", "Set link", "Insert image",
+    "Task list", "Numbered list", "Highlight", "Undo", "Redo", "Heading 3", "Insert table", "Callout",
+    "Insert video", "Quote", "Strikethrough", "Inline code", "Heading 1", "Heading 4", "Remove link"];
+  const compact = Number.isFinite(capacity);
+  const core = new Set(priority.filter(label => commands.some(command => command.label === label)).slice(0, capacity));
   const visible = compact ? commands.filter(command => core.has(command.label)) : commands;
   const advanced = commands.filter(command => !core.has(command.label));
 
   return <>
-    <div className="rich-toolbar" role="toolbar" aria-label="Formatting">
+    <div ref={toolbar} className="rich-toolbar" role="toolbar" aria-label="Formatting">
       {visible.map(command => <Fragment key={command.label}>
         {!compact && command.separatorBefore && <span className="rich-toolbar-separator" aria-hidden="true" />}
         <ToolButton editor={editor} label={command.label} icon={command.icon} active={command.active} disabled={command.disabled} onRun={command.run} />
