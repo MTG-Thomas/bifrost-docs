@@ -244,7 +244,8 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(screen.getByRole("button", { name: `Disable ${singular}` }));
     mocks.get.mockResolvedValue({ id: "record-1", data: { name: "Native record", source_system: "bifrost", organization_id: "org-1", is_enabled: false, restricted: false } });
     fireEvent.click(within(screen.getByRole("dialog", { name: `Disable ${singular}?` })).getByRole("button", { name: "Disable record" }));
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(table, "record-1", { is_enabled: false }, "org-1"));
+    if (kind === "locations") await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(table, "record-1", { is_enabled: false }, "org-1"));
+    else await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind, record_id: "record-1", values: { is_enabled: false } }));
     expect(await screen.findByRole("button", { name: `Enable ${singular}` })).toBeEnabled();
     expect(screen.getByText("Disabled")).toBeVisible();
   });
@@ -257,7 +258,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     const confirmation = screen.getByRole("dialog", { name: "Enable configuration?" });
     expect(within(confirmation).getByText(/IT Glue may overwrite/)).toBeVisible();
     fireEvent.click(within(confirmation).getByRole("button", { name: "Enable record" }));
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("docs-configurations", "config-1", { is_enabled: true }, "org-1"));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "configurations", record_id: "config-1", values: { is_enabled: true } }));
   });
 
   it.each([
@@ -277,7 +278,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   it.each([new Error("permission denied"), null])("preserves enabled state after failed or missing-record updates: %s", async (failure) => {
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
-    if (failure) mocks.update.mockRejectedValue(failure); else mocks.update.mockResolvedValue(null);
+    if (failure) mocks.mutate.mockRejectedValue(failure); else mocks.mutate.mockResolvedValue(null);
     renderApp("/org/org-1/configurations/config-1");
     fireEvent.click(await screen.findByRole("button", { name: "Disable configuration" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Disable configuration?" })).getByRole("button", { name: "Disable record" }));
@@ -291,7 +292,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     let complete: ((value: unknown) => void) | undefined;
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
-    mocks.update.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
+    mocks.mutate.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
     renderApp("/org/org-1/configurations/config-1");
     const action = await screen.findByRole("button", { name: "Disable configuration" });
     fireEvent.click(action);
@@ -301,7 +302,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     const saving = within(confirmation).getByRole("button", { name: "Saving" });
     expect(saving).toBeDisabled();
     fireEvent.click(saving);
-    expect(mocks.update).toHaveBeenCalledTimes(1);
+    expect(mocks.mutate).toHaveBeenCalledTimes(1);
     act(() => { complete!({ id: "config-1" }); });
     await waitFor(() => expect(action).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -320,7 +321,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByRole("button", { name: "Enable configuration" });
     const confirmation = screen.getByRole("dialog", { name: "Disable configuration?" });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Disable record" }));
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("docs-configurations", "config-1", { is_enabled: false }, "org-1"));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "configurations", record_id: "config-1", values: { is_enabled: false } }));
   });
 
   it("keeps the enabled-state trigger available for focus restoration during a background read", async () => {
@@ -1021,15 +1022,14 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Perimeter device" } });
     fireEvent.click(screen.getByRole("button", { name: "Create configuration" }));
 
-    await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith(
-      "docs-configurations",
-      expect.objectContaining({
-        organization_id: "org-1",
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(
+      "functions/record_writes.py::docs_create_record",
+      { organization_id: "org-1", kind: "configurations", request_id: expect.any(String), values: expect.objectContaining({
         asset_tag: "IT-99",
         ip_address: "10.0.0.1",
         mac_address: "00:11:22:33:44:55",
         notes: "Perimeter device",
-      }),
+      }) },
     ));
   });
 
@@ -1259,7 +1259,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.update).not.toHaveBeenCalled();
     expect(within(confirmation).getByText(/IT Glue may overwrite/)).toBeInTheDocument();
     fireEvent.click(within(confirmation).getByRole("button", { name: "Disable 1 configuration" }));
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("docs-configurations", "config-1", { is_enabled: false }));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "configurations", record_id: "config-1", values: { is_enabled: false } }));
   });
 
   it("requires an explicit confirmation before publishing a native draft", async () => {
@@ -1506,7 +1506,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Edge router" } });
     fireEvent.change(await within(dialog).findByLabelText("Hostname"), { target: { value: "edge-01" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create custom asset" }));
-    await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith("docs-flexible-assets", expect.objectContaining({ organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { hostname: "edge-01" } })));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/record_writes.py::docs_create_record", { organization_id: "org-1", request_id: expect.any(String), kind: "flexible-assets", values: expect.objectContaining({ flexible_asset_type_id: "type-1", traits: { hostname: "edge-01" } }) }));
     // Asset types are one shared library: the picker reads it without an organization filter.
     expect(mocks.query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.objectContaining({ where: {} }));
   });

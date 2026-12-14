@@ -1,17 +1,18 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const context = vi.hoisted(() => ({ solutionId: "solution-1" as string | null }));
-vi.mock("bifrost", () => ({ useBifrostContext: () => context, tables: { query: vi.fn(), get: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn() }, useWorkflowMutation: () => ({ loading: false, mutate: vi.fn() }) }));
+const mocks = vi.hoisted(() => ({ query: vi.fn(), get: vi.fn(), insert: vi.fn(), update: vi.fn(), delete: vi.fn(), mutate: vi.fn() }));
+vi.mock("bifrost", () => ({ useBifrostContext: () => context, tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete }, useWorkflowMutation: () => ({ loading: false, mutate: mocks.mutate }) }));
 vi.mock("@/components/ConfigurationTaxonomy", () => ({ ConfigurationTaxonomyAdmin: () => null }));
 vi.mock("@/components/layout/useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizations: [], organizationId: "", setOrganizationId: vi.fn(), loading: false }) }));
 vi.mock("@/lib/table-realtime", () => ({ useTableInvalidation: vi.fn() }));
 
 import { normalizeSettingsPath, SettingsRoutes } from "./SettingsPage";
 afterEach(cleanup);
-beforeEach(() => { context.solutionId = "solution-1"; });
+beforeEach(() => { context.solutionId = "solution-1"; mocks.query.mockReset(); mocks.mutate.mockReset(); mocks.query.mockResolvedValue({ table_id: "asset-types", documents: [], total: 0 }); mocks.mutate.mockResolvedValue({ type_id: "type-1" }); });
 
 function renderBackup(isPlatformAdmin = true) {
   return render(<MemoryRouter initialEntries={["/settings/backup"]}><Routes><Route path="/settings/*" element={<SettingsRoutes isAdmin isPlatformAdmin={isPlatformAdmin} />} /></Routes></MemoryRouter>);
@@ -70,5 +71,38 @@ describe("compact settings navigation", () => {
     fireEvent.click(sections);
     fireEvent.click(screen.getByRole("option", { name: "Backup & recovery" }));
     expect(screen.getByText("Bifrost Docs backup")).toBeInTheDocument();
+  });
+});
+
+describe("custom asset type templates", () => {
+  it("previews portable JSON before downloading and allows cancellation without a write", async () => {
+    mocks.query.mockResolvedValue({ table_id: "asset-types", total: 1, documents: [
+      { id: "private-id", data: { name: "Switch", source_system: "bifrost", fields: [
+        { key: "model", name: "Model", type: "text", default_value: "Check this default" },
+      ] } },
+    ] });
+    render(<MemoryRouter initialEntries={["/settings/custom-asset-types"]}><Routes><Route path="/settings/*" element={<SettingsRoutes isAdmin />} /></Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Export JSON" }));
+    const preview = screen.getByText(/Check this default/);
+    expect(preview).not.toHaveTextContent("private-id");
+    expect(screen.getByRole("button", { name: "Download JSON" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+
+  it("opens a bundled template as an editable local copy and creates it through the shared workflow", async () => {
+    render(<MemoryRouter initialEntries={["/settings/custom-asset-types"]}><Routes><Route path="/settings/*" element={<SettingsRoutes isAdmin />} /></Routes></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "From template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Firewall template" }));
+    const name = screen.getByLabelText("Type name");
+    expect(name).toHaveValue("Firewall");
+    fireEvent.change(name, { target: { value: "Edge Firewall" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save asset type" }));
+
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(expect.objectContaining({
+      action: "create",
+      values: expect.objectContaining({ name: "Edge Firewall", active: true }),
+    })));
   });
 });

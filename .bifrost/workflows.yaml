@@ -870,3 +870,47 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 300
+  9d3cfa88-518a-48ca-980c-c8f272cb8c73:
+    id: 9d3cfa88-518a-48ca-980c-c8f272cb8c73
+    name: docs_manage_asset_type
+    path: functions/asset_types.py
+    function_name: docs_manage_asset_type
+    type: workflow
+    description: "Create, import, update, or delete one shared custom asset type with an audit event."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  b57a59d4-2edb-44de-8680-69c9de716aea:
+    id: b57a59d4-2edb-44de-8680-69c9de716aea
+    name: docs_set_record_source
+    path: functions/record_writes.py
+    function_name: docs_set_record_source
+    type: workflow
+    description: "Bind or revoke a record sync source for one organization and caller."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  6d1e13ce-21ee-4678-8b3f-e220920116ee:
+    id: 6d1e13ce-21ee-4678-8b3f-e220920116ee
+    name: docs_create_record
+    path: functions/record_writes.py
+    function_name: docs_create_record
+    type: workflow
+    description: "Create a native configuration or custom asset with initial history."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  4cc8b26c-72e0-416e-8d53-ab4d89943ff4:
+    id: 4cc8b26c-72e0-416e-8d53-ab4d89943ff4
+    name: docs_upsert_record
+    path: functions/record_writes.py
+    function_name: docs_upsert_record
+    type: workflow
+    description: "Sync a configuration or custom asset by an authorized external identity."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120

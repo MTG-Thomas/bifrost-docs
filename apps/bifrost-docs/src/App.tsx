@@ -342,6 +342,8 @@ function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; r
 }
 function CreateRecordDialog({ entry, initialAssetTypeId = "", onClose, onCreated }: { entry: CatalogEntry; initialAssetTypeId?: string; onClose: () => void; onCreated: (id: string) => void }) {
   const target = useCreationOrganization(); const { orgId: scopedCreationOrg } = useParams<{ orgId: string }>(); const creationOrganizationId = scopedCreationOrg || target.organizationId; const [values, setValues] = useState<EditValues>(() => ({ ...initialValues({ id: "" }), type: initialAssetTypeId })); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
+  const createRecord = useWorkflowMutation<{ record_id: string }>("functions/record_writes.py::docs_create_record");
+  const [requestId] = useState(() => crypto.randomUUID());
   async function create() {
     if (!values.name.trim()) { setError("A name is required."); return; }
     if (entry.kind === "flexible-assets" && !values.type.trim()) { setError("A flexible asset type is required."); return; }
@@ -349,6 +351,15 @@ function CreateRecordDialog({ entry, initialAssetTypeId = "", onClose, onCreated
     if (!creationOrganizationId) { setError("Choose a Bifrost organization for this record."); return; }
     setSaving(true); setError("");
     try {
+      if (entry.kind === "configurations" || entry.kind === "flexible-assets") {
+        const result = await createRecord.mutate({
+          kind: entry.kind, organization_id: creationOrganizationId, request_id: requestId,
+          values: editablePayload(entry, values),
+        });
+        if (!result?.record_id) throw new Error("Record creation was not confirmed. Retry to check its status.");
+        onCreated(result.record_id);
+        return;
+      }
       const record = await tables.insert(entry.table, { organization_id: creationOrganizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), archived: false, restricted: false, ...editablePayload(entry, values) });
       onCreated(record.id);
     } catch (createError) { setError(isDenied(createError) ? "Your Bifrost role cannot create this record type." : errorText(createError)); } finally { setSaving(false); }
@@ -557,6 +568,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
   const [bulkMoveError, setBulkMoveError] = useState("");
   const [bulkMoveNotice, setBulkMoveNotice] = useState("");
   const [bulkMoving, setBulkMoving] = useState(false);
+  const bulkUpdateRecord = useWorkflowMutation(REVISION_WORKFLOWS.update);
   const bulkArchive = useWorkflowMutation<BulkArchiveResult>(documentMutationRefs.bulkArchive);
   const updateDocument = useWorkflowMutation(documentMutationRefs.update);
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
@@ -677,7 +689,10 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
     if (!selectedDocumentIds.length || bulkToggling) return;
     if (selectedDocumentIds.length > 100) { setBulkToggleError("Select at most 100 records at a time."); return; }
     setBulkToggling(true); setBulkToggleError("");
-    const results = await Promise.allSettled(selectedDocumentIds.map((id) => tables.update(entry.table, id, { is_enabled: bulkToggleEnabled })));
+    const results = await Promise.allSettled(selectedDocumentIds.map((id) =>
+      kind === "configurations" || kind === "flexible-assets"
+        ? bulkUpdateRecord.mutate({ kind, record_id: id, values: { is_enabled: bulkToggleEnabled } })
+        : tables.update(entry.table, id, { is_enabled: bulkToggleEnabled })));
     const succeeded = results.filter((result) => result.status === "fulfilled").length;
     const failed = results.length - succeeded;
     if (failed) setBulkToggleError(`${failed} record${failed === 1 ? " could" : "s could"} not be ${bulkToggleEnabled ? "enabled" : "disabled"}. ${succeeded ? `${succeeded} record${succeeded === 1 ? " was" : "s were"} updated.` : ""}`);

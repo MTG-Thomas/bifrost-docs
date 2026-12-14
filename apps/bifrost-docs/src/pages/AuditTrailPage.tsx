@@ -28,6 +28,15 @@ function timeLabel(value: unknown): string {
 const PAGE_SIZE = 50;
 
 const eventLabels: Record<string, string> = {
+  "record_source.granted": "Sync source authorized",
+  "record_source.revoked": "Sync source revoked",
+  "record.created": "Record created",
+  "record.updated": "Record updated",
+  "record.restored": "Record restored",
+  "asset_type.created": "Asset type created",
+  "asset_type.imported": "Asset type imported",
+  "asset_type.updated": "Asset type updated",
+  "asset_type.deleted": "Asset type deleted",
   "document.draft_created": "Draft created",
   "document.draft_updated": "Draft updated",
   "document.updated": "Document updated",
@@ -99,6 +108,9 @@ function organizationLabel(row: Row, names: Record<string, string>): string {
 function AuditActivity({ row, organizationName }: { row: Row; organizationName?: string }) {
   const actor = actorPresentation(row);
   const summary = asText(row.summary, "");
+  const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+  const source = asText(metadata.source, asText(metadata.source_system, ""));
+  const fields = Array.isArray(metadata.fields) ? metadata.fields.filter(field => typeof field === "string").join(", ") : "";
   const normalize = (value: string) => value.replace(/[._\s-]+/g, " ").trim().toLowerCase();
   const usefulSummary = summary && normalize(summary) !== normalize(asText(row.event_type)) && normalize(summary) !== normalize(eventLabel(row));
   return <details className="audit-event">
@@ -111,6 +123,8 @@ function AuditActivity({ row, organizationName }: { row: Row; organizationName?:
       <ChevronDown size={16} aria-hidden="true" />
     </summary>
     <dl className="audit-event__details">
+      {source && <div><dt>Source</dt><dd>{source}</dd></div>}
+      {fields && <div><dt>Fields</dt><dd>{fields}</dd></div>}
       {[["Record type", relatedRecordEntry(row.entity_type)?.singular ?? humanizeCode(row.entity_type)], ["Event code", row.event_type], ["Record ID", row.entity_id], ["Actor ID", row.actor], ["Event ID", row.id], ["Organization ID", row.organization_id]].map(([label, value]) => <div key={asText(label)}><dt>{asText(label)}</dt><dd>{asText(value)}</dd></div>)}
     </dl>
   </details>;

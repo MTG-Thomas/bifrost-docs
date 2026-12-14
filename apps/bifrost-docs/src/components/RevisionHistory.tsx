@@ -54,7 +54,7 @@ export function RevisionHistory({ kind, recordId, name, canRestore, onClose, onR
           <div className="revision-history__row">
             <button type="button" className="revision-history__toggle" aria-expanded={open === revision.id} onClick={() => setOpen(open === revision.id ? "" : revision.id)}>
               {open === revision.id ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-              <span><strong>{when(revision.created_at)}</strong><small>{revision.action === "restore" ? "Before a restore" : "Before an edit"}{revision.actor_name ? ` by ${revision.actor_name}` : ""}</small></span>
+              <span><strong>{when(revision.created_at)}</strong><small>{revision.action === "create" ? "Created" : revision.action === "restore" ? "Before a restore" : "Before an edit"}{revision.actor_name ? ` by ${revision.actor_name}` : ""}</small></span>
             </button>
             <span className="revision-history__changed">{revision.changed.map((field) => <BfChip key={field}>{field}</BfChip>)}</span>
             {canRestore && (confirming === revision.id

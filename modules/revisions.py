@@ -26,11 +26,12 @@ SECRET_FIELDS = ("secret_algorithm", "secret_key_version", "secret_nonce", "secr
 TRACKED: dict[str, tuple[str, tuple[str, ...]]] = {
     "documents": ("docs-documents", ("name", "content", "folder_id", "version_label", "owner", "last_reviewed_at", "next_review_at")),
     "configurations": ("docs-configurations", ("name", "hostname", "serial_number", "asset_tag", "manufacturer_name", "model_name", "ip_address",
-                                               "mac_address", "notes", "configuration_type_name", "configuration_status_name", "warranty_expires_at")),
+                                               "mac_address", "notes", "configuration_type_name", "configuration_status_name", "warranty_expires_at",
+                                               "primary_ip", "interfaces", "purchased_at", "installed_at", "is_enabled")),
     "locations": ("docs-locations", ("name", "notes", "address_1", "address_2", "city", "region", "postal_code", "country", "phone")),
     "domains": ("docs-domains", ("name", "registrar_name", "expires_on", "notes")),
     "ssl-certificates": ("docs-ssl-certificates", ("name", "host", "issued_by", "valid_until", "notes")),
-    "flexible-assets": ("docs-flexible-assets", ("name", "flexible_asset_type_id", "traits")),
+    "flexible-assets": ("docs-flexible-assets", ("name", "flexible_asset_type_id", "traits", "is_enabled")),
     "passwords": ("docs-passwords", ("name", "username", "url", "category_name", "folder_id", *SECRET_FIELDS)),
 }
 
@@ -40,6 +41,8 @@ FIELD_LABELS = {
     "configuration_type_name": "Type", "configuration_status_name": "Status", "warranty_expires_at": "Warranty expires", "address_1": "Address",
     "address_2": "Address line 2", "city": "City", "region": "Region", "postal_code": "Postal code", "country": "Country", "phone": "Phone",
     "registrar_name": "Registrar", "expires_on": "Expires", "host": "Host", "issued_by": "Issued by", "valid_until": "Valid until",
+    "is_enabled": "Enabled", "primary_ip": "Primary IP", "interfaces": "Interfaces",
+    "installed_at": "Installed", "purchased_at": "Purchased",
     "flexible_asset_type_id": "Asset type", "traits": "Fields", "username": "Username", "url": "URL", "category_name": "Category",
 }
 
@@ -52,12 +55,16 @@ def tracked(kind: str) -> tuple[str, tuple[str, ...]]:
 
 def snapshot(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     _, fields = tracked(kind)
-    return {field: data.get(field) for field in fields}
+    values = {field: data.get(field) for field in fields}
+    if "is_enabled" in fields and values["is_enabled"] is None:
+        values["is_enabled"] = True
+    return values
 
 
 def changed_fields(kind: str, before: dict[str, Any], after: dict[str, Any]) -> list[str]:
     """Human labels of the fields that differ; secret columns collapse to one "Password value"."""
     _, fields = tracked(kind)
+    before, after = snapshot(kind, before), snapshot(kind, after)
     labels: list[str] = []
     secret_changed = False
     for field in fields:
