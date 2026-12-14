@@ -70,7 +70,7 @@ export function DocumentShortcuts({ shortcuts, onOpen }: {
       <h3>Favorites</h3>{list(favorites, true)}
     </section>}
     {recent.length > 0 && <details className="wiki-tree__shortcuts">
-      <summary><ChevronRight size={14} aria-hidden="true" />Recently viewed</summary>
+      <summary>Recently viewed<ChevronRight size={14} aria-hidden="true" /></summary>
       {list(recent, false)}
     </details>}
     <h3>Browse</h3>

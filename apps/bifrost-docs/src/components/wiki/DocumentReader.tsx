@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { Link } from "react-router-dom";
-import { ChevronRight, BookOpen, ListTree, PanelRight, PanelRightClose } from "lucide-react";
+import { ChevronRight, BookOpen, ListTree, PanelRight, PanelRightClose, PanelRightOpen } from "lucide-react";
 import type { ReaderHeading } from "@/lib/document-html";
 import { folderTrail, useDocumentIndexContext } from "./documentIndex";
 import "./DocumentReader.css";
@@ -107,10 +107,6 @@ export function DocumentReaderLayout({ topbar, header, details, notices, body, o
 
   return <div ref={ref} className={`wiki-doc${wide ? " is-wide" : ""}${wide && collapsed ? " is-collapsed" : ""}`}>
     <div className="wiki-doc__topbar">{topbar}
-      {wide && collapsed && <button ref={expand} type="button" className="wiki-doc__toggle" aria-label="Show document details"
-        onClick={() => { setCollapsed(false); requestAnimationFrame(() => close.current?.focus()); }}>
-        <PanelRight size={17} aria-hidden="true" />Details
-      </button>}
       {drawer && <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger className="wiki-doc__toggle" aria-label="Show document details"><PanelRight size={17} aria-hidden="true" />Details</DialogTrigger>
         <DialogContent className="wiki-doc__drawer" aria-describedby={undefined}>
@@ -126,11 +122,15 @@ export function DocumentReaderLayout({ topbar, header, details, notices, body, o
         {(!wide || collapsed) && outline.length > 2 && <DocumentOutline headings={outline} variant="inline" />}
         <div className="wiki-doc__body">{body}</div>
       </article>
+      {wide && collapsed && <button ref={expand} type="button" className="wiki-doc__toggle wiki-doc__rail" aria-expanded={false} aria-label="Show document details"
+        onClick={() => { setCollapsed(false); requestAnimationFrame(() => close.current?.focus()); }}>
+        <PanelRightOpen size={17} aria-hidden="true" /><span>Details</span>
+      </button>}
       <div ref={inline} className="wiki-doc__panel" hidden={drawer || (wide && collapsed)} />
       {createPortal(<aside className="wiki-doc__support" aria-label="Document details">
         <section className="wiki-doc__details">
           {!drawer && <h2><PanelRight size={17} aria-hidden="true" />Document details
-            {wide && <button ref={close} type="button" className="wiki-doc__toggle" aria-label="Collapse document details"
+            {wide && <button ref={close} type="button" className="wiki-doc__toggle" aria-expanded={true} aria-label="Collapse document details"
               onClick={() => { setCollapsed(true); requestAnimationFrame(() => expand.current?.focus()); }}>
               <PanelRightClose size={17} aria-hidden="true" />
             </button>}

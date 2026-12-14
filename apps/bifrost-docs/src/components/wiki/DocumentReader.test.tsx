@@ -101,7 +101,11 @@ describe("DocumentReaderLayout", () => {
     expect(within(panel).getByRole("navigation", { name: "Document sections" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Collapse document details" }));
     expect(panel).not.toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Show document details" }));
+    const rail = screen.getByRole("button", { name: "Show document details", expanded: false });
+    expect(rail.parentElement).toBe(screen.getByRole("article").parentElement);
+    expect(rail).toHaveTextContent("Details");
+    fireEvent.click(rail);
+    expect(screen.getByRole("button", { name: "Collapse document details", expanded: true })).toBeVisible();
     expect(screen.getByRole("complementary")).toBe(panel);
     expect(panel).toBeVisible();
   });
