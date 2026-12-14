@@ -23,3 +23,49 @@ Exercise create, update, replay, concurrent first sync, restore, partial failure
 ## Maintainer decision
 
 For already documented devices, start with an explicit conflict report and no automatic linking. A later administrator-approved mapping could link an external identity to an existing record without changing its original source. That requires a separate mapping design and review.
+
+## Delivery sequence for [Docs #1, section 3](https://github.com/gobifrost/bifrost-docs/issues/1)
+
+### 1. Prove safe writes
+
+The current update path in functions/revisions.py writes a revision, updates the row and then inserts an audit event. A failure on the last step can leave a retry seeing no changes and skipping the missing audit. Before exposing the workflow, test whether the deployed platform can commit all three together and guard updates against concurrent edits. If it cannot, scope a durable operation record with idempotent effects and per-identity serialization across workers. An in-process lock cannot protect separate workers. Treat an unresolved failure as pending recovery, never as a successful unchanged result.
+
+In parallel, define who may write each source namespace. Use the existing authenticated caller and organization grants. A caller-supplied source name alone conveys no authority. Until a source is authorized, reject its requests.
+
+### 2. Ship configurations first
+
+Use one internal writer from the integration workflow, manual create and existing edit path. Retain the existing update workflow's response for current clients. Keep the native identity server-generated and separate from external identities. For a new external identity, report potential native or IT Glue collisions for review before creating a duplicate. Never expose details of records the caller cannot read.
+
+Example workflow input for a fictional authorized source:
+
+```json
+{
+  "kind": "configurations",
+  "organization_id": "client-a",
+  "source_system": "ninjaone",
+  "source_id": "42",
+  "values": {
+    "name": "Front desk",
+    "primary_ip": "192.0.2.42",
+    "is_enabled": false
+  }
+}
+```
+
+| Scenario | Expected result |
+| --- | --- |
+| First accepted write | One record, initial snapshot and one record.created event |
+| Identical replay | Same ID, unchanged, empty changed list and no writes |
+| Only primary_ip changes | Same ID, updated, one prior-state revision and one record.updated event |
+| Two simultaneous creates | One identity, one creation event, no duplicate revision |
+| Retry after failure at each write boundary | Complete missing effects exactly once or return an explicit recoverable error |
+| Different client, same external ID | Independent record after authorization |
+| Restore a revision predating newly tracked fields | Preserve values absent from the old snapshot |
+
+Show the initial snapshot as creation in History. The existing history compares adjacent snapshots, so identical creation and first pre-edit snapshots must not appear as two edits. Verify restore, clear, omitted values and normalized interfaces with both manual and automated writes.
+
+### 3. Extend to custom assets
+
+Reuse the configuration writer after the concurrency and recovery checks pass. Require an explicit shared type ID on create. Resolve the type locally, check grants and validate required traits, dropdowns and scalar types against the active definition. Apply patches by field key. Omitted traits survive the update. Reject unknown keys, protected values and attempts to switch types. A source that provides several asset kinds must supply distinct IDs within its namespace for the same record kind.
+
+The provider supplies the RMM connector, mapping and schedule. A pilot should replay a representative batch twice, verify zero writes on the second pass, then change one source field and verify exactly one new audit event and a restorable prior state.
