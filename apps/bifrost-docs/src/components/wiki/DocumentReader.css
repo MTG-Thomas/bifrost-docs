@@ -6,6 +6,7 @@
 .wiki-doc__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; align-items: start; }
 .wiki-doc.is-wide:not(.is-collapsed) .wiki-doc__grid { grid-template-columns: minmax(0, var(--wiki-measure)) 296px; justify-content: space-between; gap: 36px; }
 .wiki-doc.is-wide .wiki-doc__panel { position: sticky; top: 24px; max-height: calc(100dvh - 112px); overflow: auto; scrollbar-width: thin; }
+.wiki-doc.is-collapsed .wiki-doc__grid { grid-template-columns: minmax(0, 1fr) 56px; gap: 24px; }
 .wiki-doc.is-collapsed .wiki-doc__article { width: 100%; justify-self: center; }
 .wiki-doc__article { min-width: 0; max-width: var(--wiki-measure); }
 .wiki-doc__header { display: grid; gap: 12px; margin-bottom: 28px; }
@@ -139,6 +140,11 @@ a.wiki-doc__source--link:focus-visible { outline: 2px solid var(--bf-primary); o
   font-size: 13px; font-weight: 500; cursor: pointer;
 }
 .wiki-doc__details .wiki-doc__toggle { margin-left: auto; width: 32px; padding: 0; border-color: transparent; color: var(--bf-muted); }
+.wiki-doc__rail {
+  position: sticky; top: 24px; flex-direction: column; gap: 12px; padding: 25px 0 20px;
+  border-radius: 16px; color: var(--bf-muted);
+}
+.wiki-doc__rail span { writing-mode: vertical-rl; }
 .wiki-doc__toggle:hover { background: var(--bf-cool); color: var(--bf-primary); }
 .wiki-doc__toggle:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; }
 .document-details__summary { display: grid; gap: 12px; margin: 0; font-size: 13px; }
