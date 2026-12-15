@@ -1565,6 +1565,21 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.query.mock.calls.filter(([table]) => table === "docs-documents" || table === "docs-document-folders").every(([, options]) => options.limit === 1 || options.limit === 100 || options.skip_count === true)).toBe(true);
   });
 
+  it("keeps the dashboard status next to a bundled integration logo", async () => {
+    const tile = {
+      source_key: "ninjaone.devices", title: "Device status", status: "warning",
+      value: "2 offline", updated_at: new Date().toISOString(),
+    };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-dash-tiles"
+      ? { documents: [{ id: "devices", data: tile }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1");
+    const dashboard = await screen.findByRole("region", { name: "Status" });
+    expect(within(dashboard).getByText("2 offline")).toBeVisible();
+    expect(dashboard.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ninjaone.avif"));
+    expect(dashboard.querySelector('[data-status="warning"] svg')).toBeInTheDocument();
+  });
+
   it("shows the sync card alongside editable asset fields and treats its values as text", async () => {
     mocks.get.mockImplementation(async (table: string) => table === "docs-assets"
       ? { id: "asset-1", data: {
@@ -1572,19 +1587,21 @@ describe("Bifrost Docs write access and confirmations", () => {
         traits: { hostname: "desk-01" },
         integration_card: {
           title: "NinjaOne", icon: "Monitor", updated_at: "2026-12-15T15:00:00Z",
-          fields: { Agent: "v2", Patches: "0", Status: "<b>Offline</b>" },
+          fields: { agent_version: { display: "Agent version", value: "v2" }, Patches: "0", Status: "<b>Offline</b>" },
         },
       } }
       : { id: "type-1", data: { name: "Workstation" } });
     renderApp("/org/org-1/assets/type-1/asset-1");
     const card = await screen.findByRole("region", { name: "NinjaOne" });
     expect(screen.getByText("desk-01")).toBeVisible();
+    expect(screen.getByTitle("Synced from NinjaOne")).toBeVisible();
     expect(within(card).getByText("Synced from ninjaone")).toBeVisible();
     expect(within(card).getByText("v2")).toBeVisible();
     expect(within(card).getByText("0")).toBeVisible();
     expect(within(card).getByText("<b>Offline</b>")).toBeVisible();
     expect(card.querySelector("time")).toHaveAttribute("datetime", "2026-12-15T15:00:00.000Z");
-    expect(card.querySelector(".lucide-monitor")).toBeInTheDocument();
+    expect(within(card).getByText("Agent version")).toBeVisible();
+    expect(card.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ninjaone.avif"));
     expect(within(card).queryByRole("textbox")).toBeNull();
   });
 

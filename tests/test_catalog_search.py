@@ -108,3 +108,25 @@ def test_restricted_rows_are_searched_only_for_docs_administrators(monkeypatch, 
         assert ('restricted' in where) == (guarded and not admin)
         if 'restricted' in where:
             assert where['restricted'] is False
+
+
+def test_catalog_finds_card_fields_under_the_asset_grant(monkeypatch):
+    async def query(table, **options):
+        where = options["where"]
+        if table != assets.ASSETS_TABLE or where.get("integration_card_search") != {"contains": "8.1.2"}:
+            return SimpleNamespace(documents=[])
+        assert where["organization_id"] == "customer-a" and where["restricted"] is False
+        return SimpleNamespace(documents=[SimpleNamespace(id=key, data={
+            "name": "Laptop", "organization_id": "customer-a", "flexible_asset_type_id": key,
+            "integration_card_search": "ninjaone\nagent_version · Agent version: 8.1.2\nOther: unrelated",
+        }) for key in ("allowed", "denied")])
+
+    async def grants(org):
+        return {"allowed"}
+
+    monkeypatch.setattr(catalog, "allowed_types", grants)
+    monkeypatch.setattr(catalog, "context", SimpleNamespace(
+        org_id="customer-a", is_platform_admin=False, organization=SimpleNamespace(is_provider=False)))
+    monkeypatch.setattr(catalog, "tables", SimpleNamespace(query=query))
+    results = asyncio.run(catalog.docs_search_catalog("8.1.2"))["results"]
+    assert [(row["id"], row["summary"]) for row in results] == [("allowed", "agent_version · Agent version: 8.1.2")]

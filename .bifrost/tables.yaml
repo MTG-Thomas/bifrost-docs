@@ -2485,6 +2485,8 @@ tables:
         type: string
       - name: integration_card
         type: json
+      - name: integration_card_search
+        type: string
       - name: traits
         type: json
       - name: secret_fields

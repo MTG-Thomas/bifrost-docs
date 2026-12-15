@@ -69,17 +69,34 @@ def _card(value: Any, source: str) -> dict | None:
     fields = value.get("fields")
     if not isinstance(fields, dict) or not 1 <= len(fields) <= 32:
         raise UserError("Supply 1 to 32 card fields")
-    display = {}
-    for label, raw in fields.items():
-        label = _text(label, "card field label", 80)
-        if label in display or PROTECTED_CARD_LABEL.search(label):
+    normalized = {}
+    labels = set()
+    for key, raw in fields.items():
+        key = _text(key, "card field key", 80)
+        label = key
+        if isinstance(raw, dict):
+            if set(raw) != {"display", "value"}:
+                raise UserError("Supply display and value for a named card field")
+            label = _text(raw["display"], "card field label", 80)
+            raw = raw["value"]
+        if key in normalized or label in labels or PROTECTED_CARD_LABEL.search(key) or PROTECTED_CARD_LABEL.search(label):
             raise UserError("Duplicate or protected card field")
+        labels.add(label)
         if isinstance(raw, bool):
             raw = "Yes" if raw else "No"
         elif isinstance(raw, int) or (isinstance(raw, float) and math.isfinite(raw)):
             raw = str(raw)
-        display[label] = _text(raw, "card field value", 1024)
-    return {"title": title, "icon": icon, "fields": display}
+        normalized[key] = {"display": label, "value": _text(raw, "card field value", 1024)}
+    return {"title": title, "icon": icon, "fields": normalized}
+
+
+def _card_search(source: str, card: dict) -> str:
+    lines = [source, card["title"]]
+    for key, field in card["fields"].items():
+        label = field["display"]
+        prefix = label if key == label else f"{key} · {label}"
+        lines.append(f"{prefix}: {field['value']}")
+    return "\n".join(lines)
 
 
 def _interfaces(value: Any) -> list:
@@ -293,6 +310,7 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
             previous.pop("updated_at", None)
             if card != (previous or None):
                 patch["integration_card"] = {**card, "updated_at": revisions._now()} if card else None
+                patch["integration_card_search"] = _card_search(source, card) if card else None
                 changed.append(journal.CARD_LABEL)
         return previous_kind, before, patch, changed
 

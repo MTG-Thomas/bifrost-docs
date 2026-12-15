@@ -102,7 +102,7 @@ async def docs_search_catalog(
     specs = (
         ("document", "docs-documents", "name", "content"),
         ("location", "docs-locations", "name", "city"),
-        ("flexible_asset", assets.ASSETS_TABLE, "name", None, "flexible-assets"),
+        ("flexible_asset", assets.ASSETS_TABLE, "name", "integration_card_search", "flexible-assets"),
         ("password_metadata", "docs-passwords", "name", "username"),
         ("domain", "docs-domains", "name", "registrar_name"),
         ("ssl_certificate", "docs-ssl-certificates", "name", "host", None),
@@ -151,7 +151,12 @@ async def docs_search_catalog(
                 data = _row_data(row)
                 if resource_type == "flexible_asset" and not type_allowed(granted, "flexible-assets", str(data.get("flexible_asset_type_id") or "")):
                     continue
-                content = str(data.get("content") or "")
+                summary = str(data.get(secondary_field or "") or "")[:200]
+                if resource_type == "document":
+                    summary = str(data.get("content") or "")[:500]
+                elif resource_type == "flexible_asset":
+                    lines = str(data.get("integration_card_search") or "").splitlines()
+                    summary = next((line[:200] for line in lines if text.casefold() in line.casefold()), "")
                 results.append(
                     {
                         "resource_type": resource_type,
@@ -161,7 +166,7 @@ async def docs_search_catalog(
                         # Return the destination, never an imported source/content URL.
                         "url": f"/apps/bifrost-docs/org/{quote(target_org_id, safe='')}/{destination_routes[resource_type]}/{quote(row_id, safe='')}",
                         "name": data.get("name") or "(unnamed)",
-                        "summary": content[:500] if resource_type == "document" else str(data.get(secondary_field or "") or "")[:200],
+                        "summary": summary,
                         "source_id": data.get("source_id"),
                         "updated_at": getattr(row, "updated_at", None),
                     }

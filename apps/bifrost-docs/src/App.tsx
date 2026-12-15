@@ -486,6 +486,10 @@ function useTaxonomyFilterOptions(organizationId: string, table: string) {
 /** Where a record came from; imported records open their IT Glue page in a new tab while links are enabled. */
 function SourceBadge({ row, href }: { row: Row; href: string | null }) {
   if (String(row.source_system) === "bifrost") return <span className="wiki-doc__source" title="Created in Bifrost Docs"><PenLine aria-hidden="true" />Bifrost</span>;
+  if (typeof row.source_system === "string" && row.source_system && row.source_system !== "itglue") {
+    const source = row.source_system === "ninjaone" ? "NinjaOne" : row.source_system;
+    return <span className="wiki-doc__source" title={`Synced from ${source}`}><Cloud aria-hidden="true" />{source}</span>;
+  }
   if (!href) return <span className="wiki-doc__source" title="Imported from IT Glue"><Cloud aria-hidden="true" />IT Glue</span>;
   return <a className="wiki-doc__source wiki-doc__source--link" href={href} target="_blank" rel="noopener noreferrer" title="Open in IT Glue (new tab). A later change in IT Glue replaces local edits."><Cloud aria-hidden="true" />IT Glue<ExternalLink className="wiki-doc__source-external" aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span></a>;
 }

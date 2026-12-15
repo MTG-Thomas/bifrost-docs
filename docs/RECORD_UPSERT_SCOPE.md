@@ -30,7 +30,11 @@ async def send_batch(acme_id, branch_id, switch_type_id):
                     "card": {
                         "title": "NinjaOne",
                         "icon": "Monitor",
-                        "fields": {"Agent version": "8.1", "Online": True, "Pending patches": 0},
+                        "fields": {
+                            "agent_version": {"display": "Agent version", "value": "8.1"},
+                            "Online": True,
+                            "Pending patches": 0,
+                        },
                     },
                 },
                 {
@@ -65,6 +69,12 @@ without adding fields to the asset type. Both are written together. Anyone
 who can read the asset can read its card. Select public display values explicitly
 and keep secrets and raw API responses out of the payload.
 
+Use a stable field key such as `agent_version` and set `display` to the label
+technicians see. A simple value uses its key as the label. Catalog search
+matches source, card title, field key, display label and value. Docs builds
+the searchable text during sync and filters it on the server under the
+asset's access rules. The per-type browse filter still searches names.
+
 - For a card-only refresh, send the existing source ID, organization and kind
   with `"values": {}` and the complete card. Creation still requires a name
   and any fields required by the asset type.
@@ -73,7 +83,9 @@ and keep secrets and raw API responses out of the payload.
   another organization or type clears the card unless you supply it again.
 - `title` defaults to the source system. `icon` accepts a built-in asset icon
   name such as `Monitor`, `ShieldCheck` or `Network`. The default is `Activity`.
-  An unrecognized name displays the generic Layers icon.
+  An unrecognized name displays the generic Layers icon. NinjaOne sources
+  (`ninjaone` or a suffix separated by a dash or underscore) use the bundled
+  NinjaOne icon. Other sources use the chosen icon.
 - Use 1–32 unique labels up to 80 characters each. Values can be nonempty
   single-line text up to 1,024 characters, finite numbers or booleans.
   Skip unavailable values. Docs displays booleans as Yes or No.

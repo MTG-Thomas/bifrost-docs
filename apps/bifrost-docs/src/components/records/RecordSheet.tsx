@@ -40,11 +40,11 @@ function renderValue(row: PropertyRow): ReactNode {
 }
 
 /** Empty fields are hidden, as in IT Glue; a section with nothing to show is omitted. */
-export function PropertySection({ title, icon: Icon, rows, children }: { title: string; icon?: LucideIcon; rows?: PropertyRow[]; children?: ReactNode }) {
+export function PropertySection({ title, icon: Icon, logo, rows, children }: { title: string; icon?: LucideIcon; logo?: string; rows?: PropertyRow[]; children?: ReactNode }) {
   const visible = (rows ?? []).filter(row => !isBlank(row.value));
   if (!visible.length && !children) return null;
   return <section className="record-section" aria-label={title}>
-    <h2 className="record-section__title">{Icon && <Icon size={15} aria-hidden={true} />}{title}</h2>
+    <h2 className="record-section__title">{logo ? <img width={20} height={20} src={logo} alt="" /> : Icon && <Icon size={15} aria-hidden={true} />}{title}</h2>
     {visible.length > 0 && <dl className="record-props">{visible.map(row => <div key={row.label} className={`record-prop${row.wide || row.stacked ? " is-wide" : ""}${row.stacked ? " is-stacked" : ""}`}>
       <dt>{row.label}{row.copy && !isBlank(row.value) && typeof row.value !== "object" ? <CopyButton value={String(row.value)} label={lowerLabel(row.label)} /> : null}</dt>
       <dd>{renderValue(row)}</dd>

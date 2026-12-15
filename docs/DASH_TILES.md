@@ -30,6 +30,10 @@ await dash_tiles.remove(org_id, "halo.open-tickets")
 From outside the solution, call the `docs_dash_tile_put` and `docs_dash_tile_remove`
 workflows with the same fields. Both require Bifrost Docs Administrator.
 
+Tile sources such as `ninjaone.devices` automatically show the bundled NinjaOne
+icon alongside the status indicator. For per-device data, use an
+[integration card](RECORD_UPSERT_SCOPE.md#integration-cards).
+
 ## Fields
 
 | Field | Notes |

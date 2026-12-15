@@ -61,3 +61,18 @@ it("keeps a failed link selection open and available for retry", async () => {
   expect(close).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Link Runbook" })).toBeEnabled();
 });
+
+it.each(["agent_version", "Agent version", "8.1.2"])("searches integration fields for %s in the current organization", async term => {
+  mocks.query.mockImplementation(async (table, { where }) => {
+    const search = "ninjaone\nNinjaOne\nagent_version · Agent version: 8.1.2";
+    if (table !== "docs-assets" || !search.includes(where.integration_card_search?.contains)) return { documents: [], total: 0 };
+    return { documents: [{ id: "pc", data: { name: "Laptop", organization_id: "org-1", integration_card_search: search } }], total: 1 };
+  });
+  render(<MemoryRouter><SearchDialog open onOpenChange={vi.fn()} /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Search query"), { target: { value: term } });
+  expect(await screen.findByRole("link", { name: "Laptop Northern Star" })).toHaveAttribute("href", "/org/org-1/flexible-assets/pc");
+  fireEvent.click(screen.getByRole("button", { name: "Preview Laptop" }));
+  expect(screen.getByText("agent_version · Agent version: 8.1.2")).toBeVisible();
+  expect(mocks.query.mock.calls.filter(([, params]) => params.where.integration_card_search)).toHaveLength(1);
+  expect(mocks.query.mock.calls.every(([, params]) => params.where.organization_id === "org-1")).toBe(true);
+});

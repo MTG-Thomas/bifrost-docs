@@ -447,7 +447,7 @@ def test_transfer_checks_both_orgs(env, monkeypatch, allowed):
 
 def test_integration_card_and_fields_share_identity_and_replay(env):
     provider(env)
-    card = {"title": "NinjaOne", "icon": "Monitor", "fields": {"Agent": "v2", "Online": False, "Patches": 0}}
+    card = {"title": "NinjaOne", "icon": "Monitor", "fields": {"agent_version": {"display": "Agent version", "value": "v2"}, "Online": False, "Patches": 0}}
 
     def submit(values, payload):
         record = {**item(values), "card": payload}
@@ -456,7 +456,10 @@ def test_integration_card_and_fields_share_identity_and_replay(env):
     values = {"name": "Edge", "hostname": "edge-1"}
     created = submit(values, card)
     row = env.store.rows[assets.ASSETS_TABLE, created["record_id"]]
-    assert row["integration_card"]["fields"] == {"Agent": "v2", "Online": "No", "Patches": "0"}
+    assert row["integration_card"]["fields"]["agent_version"] == {"display": "Agent version", "value": "v2"}
+    assert "agent_version · Agent version: v2" in row["integration_card_search"]
+    assert "Online: No" in row["integration_card_search"]
+    assert "Patches: 0" in row["integration_card_search"]
     original = row["integration_card"].copy()
     count = env.store.writes
     assert submit(values, card)["outcome"] == "unchanged"
@@ -470,12 +473,14 @@ def test_integration_card_and_fields_share_identity_and_replay(env):
     env.store.fail_audit = False
     assert submit({}, replacement)["outcome"] == "unchanged"
     assert row["integration_card"]["title"] == "rmm"
-    assert row["integration_card"]["fields"] == {"Agent": "v3"}
+    assert row["integration_card"]["fields"]["Agent"]["value"] == "v3"
+    assert "v2" not in row["integration_card_search"]
     assert row["traits"] == {"hostname": "edge-1", "primary_ip": "192.0.2.1"}
     assert env.store.audits[-1]["metadata"] == {"fields": ["Integration card"], "source": "rmm"}
     assert "NinjaOne" not in str(env.revisions.rows)
     assert submit({}, None)["changed"] == ["Integration card"]
     assert row["integration_card"] is None
+    assert row["integration_card_search"] is None
     assert len(env.revisions.rows) == count
 
 
@@ -491,13 +496,16 @@ def test_card_obeys_asset_access_and_does_not_follow_moves(env, docs_roles):
     row["restricted"] = True
     record.update(values={}, card=None)
     assert asyncio.run(writes.docs_upsert_records("rmm", [record]))["failed"] == 1
-    assert row["integration_card"]["fields"] == {"Agent": "v2"}
+    assert row["integration_card"]["fields"]["Agent"]["value"] == "v2"
     row["restricted"] = False
     sync({}, "flexible-assets", org="org-b")
     assert row["integration_card"] is None
+    assert row["integration_card_search"] is None
 
 
 @pytest.mark.parametrize("invalid", [
+    {"fields": {"api_key": {"display": "Account", "value": "private"}}},
+    {"fields": {"id": {"display": "API key", "value": "private"}}},
     {"fields": {"API key": "private"}}, {"fields": {"X": {"html": "unsafe"}}},
     {"fields": {"X": "y"}, "icon": "https://example.org/icon.png"},
     {"fields": {"X": "y"}, "updated_at": "today"}, {"fields": {}},
