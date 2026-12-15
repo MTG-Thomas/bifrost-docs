@@ -1,3 +1,5 @@
+import { restrictStyles } from "./document-styles";
+
 /**
  * Presentation cleanup for imported (IT Glue / Word) document HTML.
  *
@@ -75,11 +77,12 @@ function slug(text: string) {
 }
 
 /** Clean `root` in place and return the headings it contains, with stable ids assigned. */
-export function normalizeDocumentHtml(root: DocumentFragment | HTMLElement, title = ""): ReaderHeading[] {
+export function normalizeDocumentHtml(root: DocumentFragment | HTMLElement, title = "", authoredHtml = false): ReaderHeading[] {
   const doc = root.ownerDocument ?? document;
   root.querySelectorAll("font").forEach(unwrap);
   root.querySelectorAll("o\\:p").forEach(unwrap);
-  root.querySelectorAll<HTMLElement>("[style]").forEach(cleanStyle);
+  if (authoredHtml) restrictStyles(root);
+  else root.querySelectorAll<HTMLElement>("[style]").forEach(cleanStyle);
   root.querySelectorAll("[face],[size],[color]").forEach(element => { if (element.tagName !== "HR") { element.removeAttribute("face"); element.removeAttribute("size"); element.removeAttribute("color"); } });
   root.querySelectorAll("[bgcolor]").forEach(element => { if (/^(#fff(fff)?|white)$/i.test(element.getAttribute("bgcolor") ?? "")) element.removeAttribute("bgcolor"); });
   root.querySelectorAll("[class^='Mso'],[class*=' Mso']").forEach(element => element.removeAttribute("class"));

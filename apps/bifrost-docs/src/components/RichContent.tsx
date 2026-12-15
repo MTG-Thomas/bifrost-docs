@@ -44,7 +44,7 @@ export function MermaidDiagram({ source }: { source: string }) {
 export function DocumentBody({ content }: { content: string }) {
   return <div className="document-body">{splitDocumentContent(content).map((block, index) => block.kind === "mermaid" ? <MermaidDiagram key={`${index}-${block.value}`} source={block.value} /> : <span key={`${index}-${block.value}`} className="document-text">{block.value}</span>)}</div>;
 }
-export function RichContent({ html, organizationId, title = "", onHeadings }: { html: string; headings?: DocumentHeading[]; organizationId: string; title?: string; onHeadings?: (headings: ReaderHeading[]) => void }) {
+export function RichContent({ html, organizationId, title = "", onHeadings, authoredHtml = false }: { authoredHtml?: boolean; html: string; headings?: DocumentHeading[]; organizationId: string; title?: string; onHeadings?: (headings: ReaderHeading[]) => void }) {
   const headingsCallback = useRef(onHeadings);
   headingsCallback.current = onHeadings;
   const [state, setState] = useState<{ clean: string; ready: boolean }>({ clean: "", ready: false });
@@ -80,12 +80,12 @@ export function RichContent({ html, organizationId, title = "", onHeadings }: { 
         table.replaceWith(scroller);
         scroller.append(table);
       });
-      const outline = normalizeDocumentHtml(template.content, title);
+      const outline = normalizeDocumentHtml(template.content, title, authoredHtml);
       headingsCallback.current?.(outline);
       setState({ clean: template.innerHTML, ready: true });
     }).catch(() => { if (active) setState({ clean: "", ready: true }); });
     return () => { active = false; };
-  }, [html, title]);
+  }, [html, title, authoredHtml]);
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
