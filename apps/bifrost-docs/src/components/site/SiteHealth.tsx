@@ -1,4 +1,4 @@
-import { integrationLogo } from "../IntegrationBrand";
+import { IntegrationIcon, useIntegrationBranding } from "../IntegrationBrand";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertTriangle, ArrowRight, CheckCircle2, CircleDashed, Clock3, ExternalLink, Globe, History, Loader2, Network, OctagonAlert, RefreshCw, Search, ShieldCheck, ShieldAlert } from "lucide-react";
@@ -209,6 +209,7 @@ function TileHtml({ html }: { html: string }) {
 
 export function DashTiles({ organizationId }: { organizationId: string }) {
   const { data, loading } = useDashTiles(organizationId);
+  const { brands } = useIntegrationBranding(data.map((tile) => tile.source_key.split(".")[0]));
   if (loading || !data.length) return null;
   return <section className="sh-tiles" aria-label="Status">
     {data.map((tile: DashTile) => {
@@ -217,8 +218,8 @@ export function DashTiles({ organizationId }: { organizationId: string }) {
       const Icon = STATUS_ICON[status];
       const internal = Boolean(tile.link?.startsWith("/"));
       const external = Boolean(tile.link?.startsWith("https://"));
-      const logo = integrationLogo(tile.source_key);
-      const top = <>{logo ? <img width={18} height={18} src={logo} alt="" /> : null}<span className="sh-tile__title">{tile.title}</span><Icon size={16} aria-hidden="true" />{tile.link ? (external ? <ExternalLink size={14} aria-hidden="true" className="sh-tile__arrow" /> : <ArrowRight size={14} aria-hidden="true" className="sh-tile__arrow" />) : null}</>;
+      const brand = brands[tile.source_key.split(".")[0]];
+      const top = <>{brand?.icon ? <IntegrationIcon icon={brand.icon} size={18} className="sh-tile__brand" /> : null}<span className="sh-tile__title">{tile.title}</span><Icon size={16} aria-hidden="true" />{tile.link ? (external ? <ExternalLink size={14} aria-hidden="true" className="sh-tile__arrow" /> : <ArrowRight size={14} aria-hidden="true" className="sh-tile__arrow" />) : null}</>;
       const meta = <span className="sh-tile__meta">{stale ? `Not updated since ${ago(tile.updated_at)}` : [tile.message !== tile.detail ? tile.detail : null, `Updated ${ago(tile.updated_at)}`].filter(Boolean).join(" · ")}</span>;
       const text = <>
         {tile.value ? <span className="sh-tile__value">{tile.value}</span> : null}

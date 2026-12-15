@@ -74,6 +74,24 @@ describe("compact settings navigation", () => {
   });
 });
 
+describe("integration sources", () => {
+  it("lets provider administrators update discovered source branding", async () => {
+    mocks.mutate.mockResolvedValueOnce({ sources: [{ source_key: "ninjaone", name: "NinjaOne", icon: "Activity", asset_count: 12, tile_count: 2 }] })
+      .mockResolvedValueOnce({ source_key: "ninjaone", name: "Device management", icon: "Activity", asset_count: 12, tile_count: 2 });
+    render(<MemoryRouter initialEntries={["/settings/integration-sources"]}><Routes><Route path="/settings/*" element={<SettingsRoutes isAdmin isPlatformAdmin />} /></Routes></MemoryRouter>);
+    expect(await screen.findByRole("heading", { name: "Edit source" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Device management" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenLastCalledWith({ source_key: "ninjaone", name: "Device management", icon: "Activity" }));
+    expect(screen.getByText(/Applies to 12 assets and 2 tiles/i)).toBeInTheDocument();
+  });
+  it("keeps integration sources available to the provider-wrapped settings route", async () => {
+    mocks.mutate.mockResolvedValueOnce({ sources: [] });
+    render(<MemoryRouter initialEntries={["/settings/integration-sources"]}><Routes><Route path="/settings/*" element={<SettingsRoutes isAdmin />} /></Routes></MemoryRouter>);
+    expect(await screen.findByText("No integration sources")).toBeInTheDocument();
+  });
+});
+
 describe("navigation settings", () => {
   it("lets provider administrators create and save ordered navigation sections", async () => {
     mocks.mutate.mockResolvedValueOnce({

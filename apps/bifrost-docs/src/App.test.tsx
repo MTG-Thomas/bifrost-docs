@@ -1565,7 +1565,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.query.mock.calls.filter(([table]) => table === "docs-documents" || table === "docs-document-folders").every(([, options]) => options.limit === 1 || options.limit === 100 || options.skip_count === true)).toBe(true);
   });
 
-  it("keeps the dashboard status next to a bundled integration logo", async () => {
+  it("uses the saved source override for dashboard branding without widening its source query", async () => {
     const tile = {
       source_key: "ninjaone.devices", title: "Device status", status: "warning",
       value: "2 offline", updated_at: new Date().toISOString(),
@@ -1573,35 +1573,44 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.query.mockImplementation(async (table: string) => table === "docs-dash-tiles"
       ? { documents: [{ id: "devices", data: tile }], total: 1 }
       : { documents: [], total: 0 });
+    const customIcon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9j5QAAAABJRU5ErkJggg==";
+    mocks.mutate.mockImplementation(async (reference: string, values: unknown) => reference === "functions/integration_sources.py::docs_integration_source_branding"
+      ? { sources: { ninjaone: { name: "NinjaOne RMM", icon: customIcon } } }
+      : undefined);
     renderApp("/org/org-1");
     const dashboard = await screen.findByRole("region", { name: "Status" });
     expect(within(dashboard).getByText("2 offline")).toBeVisible();
-    expect(dashboard.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ninjaone.avif"));
+    expect(dashboard.querySelector("img")).toHaveAttribute("src", customIcon);
+    expect(mocks.mutate).toHaveBeenCalledWith("functions/integration_sources.py::docs_integration_source_branding", { source_keys: ["ninjaone"] });
     expect(dashboard.querySelector('[data-status="warning"] svg')).toBeInTheDocument();
   });
 
-  it("shows the sync card alongside editable asset fields and treats its values as text", async () => {
+  it("renders source-keyed integration cards with saved branding and keeps legacy values as text", async () => {
     mocks.get.mockImplementation(async (table: string) => table === "docs-assets"
       ? { id: "asset-1", data: {
         name: "Front desk", organization_id: "org-1", flexible_asset_type_id: "type-1", source_system: "ninjaone",
         traits: { hostname: "desk-01" },
-        integration_card: {
+        integration_cards: { ninjaone: {
           title: "NinjaOne", icon: "Monitor", updated_at: "2026-12-15T15:00:00Z",
           fields: { agent_version: { display: "Agent version", value: "v2" }, Patches: "0", Status: "<b>Offline</b>" },
-        },
+        }, huntress: { title: "Huntress", icon: "Shield", fields: { Status: "Protected" } } },
       } }
       : { id: "type-1", data: { name: "Workstation" } });
+    mocks.mutate.mockImplementation(async (reference: string) => reference === "functions/integration_sources.py::docs_integration_source_branding"
+      ? { sources: { ninjaone: { name: "NinjaOne RMM", icon: "Activity" }, huntress: { name: "Huntress MDR", icon: "ShieldCheck" } } }
+      : undefined);
     renderApp("/org/org-1/assets/type-1/asset-1");
-    const card = await screen.findByRole("region", { name: "NinjaOne" });
+    const card = await screen.findByRole("region", { name: "NinjaOne RMM" });
+    expect(screen.getByRole("region", { name: "Huntress MDR" })).toBeVisible();
     expect(screen.getByText("desk-01")).toBeVisible();
     expect(screen.getByTitle("Synced from NinjaOne")).toBeVisible();
-    expect(within(card).getByText("Synced from ninjaone")).toBeVisible();
+    expect(within(card).getByText("Synced from NinjaOne RMM")).toBeVisible();
     expect(within(card).getByText("v2")).toBeVisible();
     expect(within(card).getByText("0")).toBeVisible();
     expect(within(card).getByText("<b>Offline</b>")).toBeVisible();
     expect(card.querySelector("time")).toHaveAttribute("datetime", "2026-12-15T15:00:00.000Z");
     expect(within(card).getByText("Agent version")).toBeVisible();
-    expect(card.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ninjaone.avif"));
+    expect(mocks.mutate).toHaveBeenCalledWith("functions/integration_sources.py::docs_integration_source_branding", { source_keys: ["huntress", "ninjaone"] });
     expect(within(card).queryByRole("textbox")).toBeNull();
   });
 

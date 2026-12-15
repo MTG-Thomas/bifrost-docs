@@ -20,6 +20,7 @@ const tableIds = new Map<string, string>(); // table UUID -> table name, learned
 const READ_WORKFLOWS: Record<string, string[]> = {
   "functions/catalog.py::docs_list_organizations": [],
   "functions/access.py::docs_my_access": ["docs-type-grants"],
+  "functions/integration_sources.py::docs_integration_source_branding": [],
 };
 /** Workflows that neither read shareable data nor change it. */
 const SIDE_EFFECT_FREE = new Set([

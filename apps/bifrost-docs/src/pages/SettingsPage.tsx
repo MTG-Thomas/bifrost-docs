@@ -20,6 +20,7 @@ import { queryAllPages } from "@/lib/table-query";
 import { AccessSettings, ItGlueSettings } from "@/components/AccessSettings";
 import { StaffAccessSettings } from "@/components/StaffAccessSettings";
 import { NAVIGATION_UPDATED_EVENT, NAVIGATION_WORKFLOW, SAVE_NAVIGATION_WORKFLOW, normalizeNavigation, reconcileNavigation, type DocsNavigation } from "@/lib/navigation";
+import { IntegrationSourcesSection } from "@/components/IntegrationSourcesSection";
 
 type Row = Record<string, unknown> & { id: string };
 const SECTIONS = [{ path: "/settings/access", label: "Customer access" }, { path: "/settings/staff", label: "Staff access" }, { path: "/settings/itglue", label: "IT Glue" }, { path: "/settings/custom-asset-types", label: "Asset types" }, { path: "/settings/navigation", label: "Navigation" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
@@ -262,15 +263,16 @@ function UnknownSettingsSection() { return <BfAlert tone="warning" title="Unknow
 function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const selectedSection = SECTIONS.find((section) => section.path === normalizeSettingsPath(pathname))?.path ?? "";
+  const sections = [...SECTIONS, { path: "/settings/integration-sources", label: "Integration sources" }];
+  const selectedSection = sections.find((section) => section.path === normalizeSettingsPath(pathname))?.path ?? "";
   return <div className="docs-page">
     <section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Access, IT Glue, asset types, navigation, knowledge, and recovery for Bifrost Docs.</p></div></section>
     <div className="settings-layout">
       <nav aria-label="Settings sections" className="settings-nav">
         <div className="settings-nav__compact">
-          <BfSelect label="Settings section" value={selectedSection} onValueChange={(path) => { if (path) navigate(path); }} options={[...(!selectedSection ? [{ value: "", label: "Choose a section" }] : []), ...SECTIONS.map((section) => ({ value: section.path, label: section.label }))]} />
+          <BfSelect label="Settings section" value={selectedSection} onValueChange={(path) => { if (path) navigate(path); }} options={[...(!selectedSection ? [{ value: "", label: "Choose a section" }] : []), ...sections.map((section) => ({ value: section.path, label: section.label }))]} />
         </div>
-        <div className="settings-nav__links">{SECTIONS.map((section) => <NavLink key={section.path} to={section.path} className={({ isActive }) => cn("block rounded-md px-3 py-2 text-sm font-medium transition-colors", isActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted")}>{section.label}</NavLink>)}</div>
+        <div className="settings-nav__links">{sections.map((section) => <NavLink key={section.path} to={section.path} className={({ isActive }) => cn("block rounded-md px-3 py-2 text-sm font-medium transition-colors", isActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted")}>{section.label}</NavLink>)}</div>
       </nav>
       <div className="min-w-0"><Routes>
         <Route index element={<Navigate to="access" replace />} />
@@ -280,6 +282,7 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
         <Route path="configuration-types" element={<Navigate to="/settings/custom-asset-types" replace />} />
         <Route path="configuration-statuses" element={<Navigate to="/settings/custom-asset-types" replace />} />
         <Route path="custom-asset-types" element={<CustomAssetTypesSection />} />
+        <Route path="integration-sources" element={<IntegrationSourcesSection />} />
         <Route path="navigation" element={<NavigationSettingsSection />} />
         <Route path="knowledge" element={<KnowledgeSection />} />
         <Route path="backup" element={<BackupSection isPlatformAdmin={isPlatformAdmin} />} />

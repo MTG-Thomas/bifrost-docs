@@ -30,7 +30,8 @@ import { BfActionMenu } from "./components/bifrost/BfActionMenu";
 import { DocumentBreadcrumbs, DocumentReaderLayout, relativeTime } from "./components/wiki/DocumentReader";
 import { type ReaderHeading } from "./lib/document-html";
 import { FolderOverview } from "./components/wiki/FolderOverview";
-import { IntegrationCard } from "./components/records/IntegrationCard";
+import { IntegrationCard, integrationCards } from "./components/records/IntegrationCard";
+import { useIntegrationBranding } from "./components/IntegrationBrand";
 import { LinkedTraitValue, PropertySection, RecordCrumbs, RecordLayout, safeHref, type PropertyRow } from "./components/records/RecordSheet";
 import { DocumentDetails, useDocumentDetails } from "./components/wiki/DocumentDetails";
 import { DocumentEditorShell } from "./components/wiki/DocumentEditorShell";
@@ -822,6 +823,8 @@ function AttachedPasswords({ row, organizationId, resourceType, canManage }: { r
 }
 function FlexibleAssetSheet({ row, organizationId, canManage }: { row: Row; organizationId: string; canManage: boolean }) {
   const [passwordRefresh, setPasswordRefresh] = useState(0);
+  const cards = useMemo(() => integrationCards(row), [row.integration_cards, row.integration_card, row.source_system]);
+  const { brands } = useIntegrationBranding(cards.map((entry) => entry.source.split(".")[0]));
   const secretRefs = useMemo(() => {
     const refs = row.secret_refs && typeof row.secret_refs === "object" && !Array.isArray(row.secret_refs) ? row.secret_refs as Record<string, unknown> : {};
     return Object.fromEntries(Object.entries(refs).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""));
@@ -859,8 +862,8 @@ function FlexibleAssetSheet({ row, organizationId, canManage }: { row: Row; orga
   }
   return <>
     {sections.filter(section => section.rows.length).map((section, index) => <PropertySection key={`${section.title}-${index}`} title={section.title} icon={index === 0 ? Layers : undefined} rows={section.rows} />)}
-    <IntegrationCard card={row.integration_card} source={row.source_system} />
-    {!Object.keys(traits).length && !row.integration_card && <PropertySection title="Details" icon={Layers}><p className="record-section__empty">This asset has no recorded fields.</p></PropertySection>}
+    {cards.map((entry, index) => <IntegrationCard key={`${entry.source}:${index}`} card={entry.card} source={entry.source} branding={brands[entry.source.split(".")[0]]} />)}
+    {!Object.keys(traits).length && !cards.length && <PropertySection title="Details" icon={Layers}><p className="record-section__empty">This asset has no recorded fields.</p></PropertySection>}
     {typeId === CONFIGURATION_ASSET_TYPE_ID && <AttachedPasswords row={row} organizationId={organizationId} resourceType="configurations" canManage={canManage} />}
     {unavailable > 0 && <div className="record-callout" role="note"><span><strong>{unavailable} protected field{unavailable === 1 ? "" : "s"} cannot be revealed here</strong>{refIds.length ? "Your access does not include these passwords, or they were removed." : "Their values arrive with the next IT Glue sync."}</span></div>}
   </>;
