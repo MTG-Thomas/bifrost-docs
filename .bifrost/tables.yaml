@@ -478,6 +478,8 @@ tables:
         type: string
       - name: source_id
         type: string
+      - name: flexible_asset_type_id
+        type: string
       - name: parent_type
         type: string
       - name: parent_id
@@ -564,9 +566,13 @@ tables:
                         - eq:
                           - row: parent_type
                           - flexible_assets
-                      - in:
-                        - flexible-assets:*
-                        - claims: docs_staff_types
+                      - or:
+                        - in:
+                          - row: flexible_asset_type_id
+                          - claims: docs_staff_types
+                        - in:
+                          - flexible-assets:*
+                          - claims: docs_staff_types
                 - or:
                   - not:
                       in:
@@ -585,9 +591,13 @@ tables:
                 - claims: docs_allowed_types
               - and:
                 - *id002
-                - in:
-                  - flexible-assets:*
-                  - claims: docs_allowed_types
+                - or:
+                  - in:
+                    - row: flexible_asset_type_id
+                    - claims: docs_allowed_types
+                  - in:
+                    - flexible-assets:*
+                    - claims: docs_allowed_types
         - or:
           - eq:
             - row: restricted
@@ -1251,11 +1261,9 @@ tables:
   2e55b706-fd4a-4d8b-9774-c82964b0c139:
     id: 2e55b706-fd4a-4d8b-9774-c82964b0c139
     name: docs-flexible-asset-types
-    description: IT Glue flexible asset type and field definitions.
+    description: Shared asset type and field definitions.
     schema:
       columns:
-      - name: builtin_kind
-        type: string
       - name: docs_write_id
         type: string
       - name: active
@@ -1563,6 +1571,10 @@ tables:
       - name: principal_label
         type: string
       - name: type_key
+        type: string
+      - name: legacy_bifrost_prefix
+        type: string
+      - name: legacy_itglue_prefix
         type: string
       - name: itglue_path_prefix
         type: string
@@ -2452,7 +2464,7 @@ tables:
   cc16144d-51ce-49f2-8b4e-05c3c64f47d8:
     id: cc16144d-51ce-49f2-8b4e-05c3c64f47d8
     name: docs-assets
-    description: Organization assets. Configurations and custom types keep independent grants.
+    description: Organization assets governed by their asset type and organization grants.
     schema:
       columns:
       - name: docs_write_id
@@ -2489,40 +2501,8 @@ tables:
         type: bool
       - name: raw
         type: json
-      - name: warranty_expires_at
-        type: datetime
-      - name: purchased_at
-        type: datetime
-      - name: installed_at
-        type: datetime
-      - name: hostname
-        type: string
-      - name: asset_tag
-        type: string
-      - name: ip_address
-        type: string
-      - name: primary_ip
-        type: string
-      - name: mac_address
-        type: string
-      - name: serial_number
-        type: string
-      - name: manufacturer_name
-        type: string
-      - name: model_name
-        type: string
-      - name: configuration_type_name
-        type: string
-      - name: configuration_status_name
-        type: string
-      - name: interfaces
-        type: json
-      - name: notes
-        type: string
       - name: secret_refs
         type: json
-      - name: asset_kind
-        type: string
     policies:
     - &asset003
       name: platform_admin_bypass
@@ -2562,82 +2542,41 @@ tables:
             - Bifrost Docs Administrator
         - or:
           - and:
-            - eq:
-              - row: asset_kind
-              - configurations
+            - user: is_provider_org
             - or:
+              - *id001
               - and:
-                - user: is_provider_org
                 - or:
-                  - &asset001
-                    call: has_role
-                    args:
-                    - Bifrost Docs Administrator
-                  - and:
-                    - or:
-                      - not:
-                          in:
-                          - user: user_id
-                          - claims: docs_staff_types_limited
-                      - in:
-                        - configurations
-                        - claims: docs_staff_types
-                    - or:
-                      - not:
-                          in:
-                          - user: user_id
-                          - claims: docs_staff_orgs_limited
-                      - in:
-                        - row: organization_id
-                        - claims: docs_staff_orgs
-              - and:
-                - eq:
-                  - row: organization_id
-                  - user: organization_id
-                - in:
-                  - configurations
-                  - claims: docs_allowed_types
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - or:
+                    - in:
+                      - row: flexible_asset_type_id
+                      - claims: docs_staff_types
+                    - in:
+                      - flexible-assets:*
+                      - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
-              - row: asset_kind
-              - flexible-assets
+              - row: organization_id
+              - user: organization_id
             - or:
-              - and:
-                - user: is_provider_org
-                - or:
-                  - *asset001
-                  - and:
-                    - or:
-                      - not:
-                          in:
-                          - user: user_id
-                          - claims: docs_staff_types_limited
-                      - or:
-                        - in:
-                          - row: flexible_asset_type_id
-                          - claims: docs_staff_types
-                        - in:
-                          - flexible-assets:*
-                          - claims: docs_staff_types
-                    - or:
-                      - not:
-                          in:
-                          - user: user_id
-                          - claims: docs_staff_orgs_limited
-                      - in:
-                        - row: organization_id
-                        - claims: docs_staff_orgs
-              - and:
-                - eq:
-                  - row: organization_id
-                  - user: organization_id
-                - or:
-                  - in:
-                    - row: flexible_asset_type_id
-                    - claims: docs_allowed_types
-                  - in:
-                    - flexible-assets:*
-                    - claims: docs_allowed_types
+              - in:
+                - row: flexible_asset_type_id
+                - claims: docs_allowed_types
+              - in:
+                - flexible-assets:*
+                - claims: docs_allowed_types
     - name: docs_assets_delete
       description: Editors may delete visible assets. Creation and edits go through the record workflows.
       actions:
@@ -2678,5 +2617,19 @@ tables:
         type: int
       - name: total
         type: int
+    policies:
+    - *asset003
+  0da03840-81ef-4d64-b2a3-0f0d507a0249:
+    id: 0da03840-81ef-4d64-b2a3-0f0d507a0249
+    name: docs-navigation
+    description: Shared sidebar layout managed by provider administrators.
+    schema:
+      columns:
+      - name: sections
+        type: json
+      - name: unsectioned
+        type: json
+      - name: default_section_id
+        type: string
     policies:
     - *asset003

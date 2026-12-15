@@ -98,7 +98,7 @@ def test_customer_search_and_index_follow_type_grants(monkeypatch, docs_grants):
 
     _customer(monkeypatch, catalog)
     monkeypatch.setattr(catalog, "tables", SimpleNamespace(query=query))
-    docs_grants.type_keys = ["configurations"]
+    docs_grants.type_keys = [assets.CONFIGURATION_TYPE_ID]
     asyncio.run(catalog.docs_search_catalog("vpn"))
     assert "docs-passwords" not in queried and "docs-documents" not in queried and assets.ASSETS_TABLE in queried
     assert asyncio.run(catalog.docs_document_index()) == {"organization_id": "org-a", "folders": [], "documents": []}

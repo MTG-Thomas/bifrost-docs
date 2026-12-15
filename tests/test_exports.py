@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from functions import exports
-from modules import docs_access, docs_secrets
+from modules import assets, docs_access, docs_secrets
 
 KEYRING = (1, {1: b"k" * 32})
 
@@ -106,7 +106,7 @@ def _seed():
             "doc-2": {"organization_id": "org-b", "name": "=SUM(A1)", "content": "<h1>Beta</h1>", "restricted": True},
         },
         "docs-document-folders": {"f-1": {"organization_id": "org-a", "name": "Procedures", "restricted": False}},
-        "docs-assets": {"cfg-1": {"organization_id": "org-a", "name": "FW01", "hostname": "fw01", "interfaces": [{"ip": "10.0.0.1"}], "asset_kind": "configurations"}},
+        "docs-assets": {"cfg-1": {"organization_id": "org-a", "name": "FW01", "traits": {"hostname": "fw01", "interfaces": [{"ip": "10.0.0.1"}]}, "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID}},
         "docs-locations": {"loc-1": {"organization_id": "org-b", "name": "HQ", "city": "Austin"}},
         "docs-passwords": {"pw-1": password},
         "docs-attachments": {
@@ -179,8 +179,8 @@ def test_provider_exports_several_organizations_into_one_zip(env):
     assert "raw" not in documents[0]
     beta_documents = _csv(archive, "Beta-LLC/documents.csv")
     assert beta_documents[0]["name"] == "'=SUM(A1)"  # spreadsheet formulas are neutralized
-    configurations = _csv(archive, "Alpha-Co/configurations.csv")
-    assert json.loads(configurations[0]["interfaces"]) == [{"ip": "10.0.0.1"}]
+    flexible_assets = _csv(archive, "Alpha-Co/flexible_assets.csv")
+    assert json.loads(flexible_assets[0]["traits"])["interfaces"] == [{"ip": "10.0.0.1"}]
 
     attachments = {row["id"]: row for row in _csv(archive, "Alpha-Co/attachments.csv")}
     assert attachments["att-1"]["included_in_export"] == "true"
@@ -337,3 +337,13 @@ def test_input_validation():
         exports.normalize_kinds(["documents", "secrets"])
     assert exports.normalize_kinds(None) == list(exports.KIND_ORDER)
     assert exports.csv_cell("+1 555") == "'+1 555" and exports.csv_cell(True) == "true" and exports.csv_cell(None) == ""
+
+
+def test_unified_asset_exports_deduplicate_legacy_requests_and_check_file_types():
+    assert exports.normalize_kinds(["configurations", "flexible_assets"]) == ["flexible_assets"]
+    assert exports.normalize_kinds(["configurations"]) == ["configurations"]
+    org = {"id": "org-a", "asset_type_ids": ["type-a"]}
+    row = {"organization_id": "org-a", "parent_type": "flexible_assets", "restricted": False}
+    assert not exports._row_visible("attachments", row, org, False)
+    assert not exports._row_visible("attachments", {**row, "flexible_asset_type_id": "type-b"}, org, False)
+    assert exports._row_visible("attachments", {**row, "flexible_asset_type_id": "type-a"}, org, False)

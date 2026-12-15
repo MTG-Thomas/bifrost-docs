@@ -64,13 +64,40 @@ describe("compact settings navigation", () => {
     expect(sections).toHaveTextContent("Backup & recovery");
     expect(screen.getByText("Bifrost Docs backup")).toBeInTheDocument();
     fireEvent.click(sections);
-    fireEvent.click(screen.getByRole("option", { name: "Custom asset types" }));
+    fireEvent.click(screen.getByRole("option", { name: "Asset types" }));
     expect(screen.getByLabelText("Settings path")).toHaveTextContent("/settings/custom-asset-types");
     expect(screen.queryByText("Bifrost Docs backup")).not.toBeInTheDocument();
-    expect(sections).toHaveTextContent("Custom asset types");
+    expect(sections).toHaveTextContent("Asset types");
     fireEvent.click(sections);
     fireEvent.click(screen.getByRole("option", { name: "Backup & recovery" }));
     expect(screen.getByText("Bifrost Docs backup")).toBeInTheDocument();
+  });
+});
+
+describe("navigation settings", () => {
+  it("lets provider administrators create and save ordered navigation sections", async () => {
+    mocks.mutate.mockResolvedValueOnce({
+      sections: [{ id: "core", name: "Core", items: ["documents"] }],
+      unsectioned: ["passwords", "locations", "domains", "ssl-certificates"],
+      can_edit: true,
+      default_section_id: "",
+    }).mockResolvedValueOnce({
+      sections: [{ id: "core", name: "Core", items: ["documents"] }, { id: "support", name: "Support", items: [] }],
+      unsectioned: ["passwords", "locations", "domains", "ssl-certificates"],
+      can_edit: true,
+      default_section_id: "",
+    });
+    render(<MemoryRouter initialEntries={["/settings/navigation"]}><Routes><Route path="/settings/*" element={<SettingsRoutes isAdmin isPlatformAdmin />} /></Routes></MemoryRouter>);
+
+    expect(await screen.findByRole("heading", { name: "Navigation sections" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("New section name"), { target: { value: "Support" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add section" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save navigation" }));
+
+    await waitFor(() => expect(mocks.mutate).toHaveBeenLastCalledWith({
+      sections: [{ id: "core", name: "Core", items: ["documents"] }, { id: expect.any(String), name: "Support", items: [] }],
+      unsectioned: ["passwords", "locations", "domains", "ssl-certificates"],
+    }));
   });
 });
 

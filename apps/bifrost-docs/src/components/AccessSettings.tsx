@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { tables, useWorkflowMutation } from "@/lib/data";
 import { queryAllPages, type TableQuery } from "@/lib/table-query";
-import { isBuiltInAssetType } from "@/lib/catalog";
 import { Check, Loader2, Pencil, Plus, RotateCcw, Search, Trash2, UserRound, Users } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
@@ -18,22 +17,22 @@ import { RoleMatrix } from "./RoleMatrix";
 
 type Grant = { principal_kind: "organization" | "user"; principal_id: string; principal_label: string; type_keys: string[] };
 type Person = { id: string; name: string; email?: string };
-const CORE = [{ key: "documents", label: "Documents" }, { key: "passwords", label: "Passwords" }, { key: "configurations", label: "Configurations" }, { key: "locations", label: "Locations" }, { key: "domains", label: "Domains" }, { key: "ssl-certificates", label: "SSL certificates" }];
+const CORE = [{ key: "documents", label: "Documents" }, { key: "passwords", label: "Passwords" }, { key: "locations", label: "Locations" }, { key: "domains", label: "Domains" }, { key: "ssl-certificates", label: "SSL certificates" }];
 const ALL_ASSETS = "flexible-assets:*";
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-/** One row per organization's copy of a custom asset type; `key` identifies the shared source type. */
+/** One row per organization's copy of a asset type; `key` identifies the shared source type. */
 export type AssetTypeRow = { id: string; name: string; organizationId: string; key: string };
 type AssetTypeGroup = { key: string; name: string; typeIds: string[] };
 
-/** Every custom asset type row, across all pages (each organization has its own copy of an IT Glue type). */
+/** Every asset type row, across all pages (each organization has its own copy of an IT Glue type). */
 export async function loadAssetTypeRows(): Promise<AssetTypeRow[]> {
   const rows = await queryAllPages(tables.query as TableQuery, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" });
-  return (rows ?? []).filter(row => !isBuiltInAssetType(row.data)).map(row => {
+  return (rows ?? []).map(row => {
     const data = row.data ?? {};
     const sourceId = String(data.source_id ?? "").trim();
     const key = String(data.source_system ?? "").toLowerCase() === "itglue" && sourceId ? `itglue:${sourceId}` : row.id;
-    return { id: row.id, name: String(data.name ?? "").trim() || "Custom asset", organizationId: String(data.organization_id ?? ""), key };
+    return { id: row.id, name: String(data.name ?? "").trim() || "Asset", organizationId: String(data.organization_id ?? ""), key };
   });
 }
 
@@ -56,7 +55,7 @@ export function TypePicker({ value, onChange, assetTypes, organizationId }: { va
   const allAssets = value.has(ALL_ASSETS);
   return <div className="type-picker">
     <div className="type-picker__group">{CORE.map(item => <label key={item.key} className={`type-chip${value.has(item.key) ? " is-on" : ""}`}><input type="checkbox" checked={value.has(item.key)} onChange={() => toggle(item.key)} />{value.has(item.key) && <Check size={13} aria-hidden="true" />}{item.label}</label>)}</div>
-    <div className="type-picker__group"><label className={`type-chip${allAssets ? " is-on" : ""}`}><input type="checkbox" checked={allAssets} onChange={() => toggle(ALL_ASSETS)} />{allAssets && <Check size={13} aria-hidden="true" />}All custom assets</label>
+    <div className="type-picker__group"><label className={`type-chip${allAssets ? " is-on" : ""}`}><input type="checkbox" checked={allAssets} onChange={() => toggle(ALL_ASSETS)} />{allAssets && <Check size={13} aria-hidden="true" />}All assets</label>
       {!allAssets && groups.map(group => { const on = group.typeIds.some(id => value.has(id)); return <label key={group.key} className={`type-chip is-asset${on ? " is-on" : ""}`}><input type="checkbox" checked={on} onChange={() => toggleGroup(group, on)} />{on && <Check size={13} aria-hidden="true" />}{group.name}</label>; })}
     </div>
   </div>;
@@ -64,7 +63,7 @@ export function TypePicker({ value, onChange, assetTypes, organizationId }: { va
 
 export function typeSummary(keys: string[], assetNames: Map<string, string>) {
   if ([...CORE.map(item => item.key), ALL_ASSETS].every(key => keys.includes(key))) return "All record types";
-  return [...new Set(keys.map(key => key === ALL_ASSETS ? "All custom assets" : CORE.find(item => item.key === key)?.label ?? assetNames.get(key) ?? "Custom asset"))].join(", ") || "No record types";
+  return [...new Set(keys.map(key => key === ALL_ASSETS ? "All assets" : CORE.find(item => item.key === key)?.label ?? assetNames.get(key) ?? "Asset"))].join(", ") || "No record types";
 }
 
 export const CUSTOMER_ACCESS_WORKFLOWS = {

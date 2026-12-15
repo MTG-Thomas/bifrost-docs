@@ -9,8 +9,9 @@ vi.mock("bifrost", () => ({
 }));
 
 import { AccessSettings, CUSTOMER_ACCESS_WORKFLOWS, groupAssetTypes, TypePicker, type AssetTypeRow, type CustomerOrg } from "./AccessSettings";
+import { CONFIGURATION_ASSET_TYPE_ID } from "@/lib/catalog";
 
-const EVERYTHING = ["configurations", "documents", "domains", "flexible-assets:*", "locations", "passwords", "ssl-certificates"];
+const EVERYTHING = [CONFIGURATION_ASSET_TYPE_ID, "documents", "domains", "flexible-assets:*", "locations", "passwords", "ssl-certificates"];
 const orgs: CustomerOrg[] = [
   { id: "org-a", name: "Alpha", mode: "default", type_keys: EVERYTHING },
   { id: "org-b", name: "Beta", mode: "custom", type_keys: ["documents"] },
@@ -57,13 +58,16 @@ describe("Customer access settings", () => {
       { id: "ad-a", name: "Active Directory", organizationId: "org-a", key: "itglue:1" },
       { id: "ad-b", name: "Active Directory", organizationId: "org-b", key: "itglue:1" },
       { id: "fs-a", name: "File Share", organizationId: "org-a", key: "itglue:2" },
+      { id: CONFIGURATION_ASSET_TYPE_ID, name: "Configurations", organizationId: "", key: CONFIGURATION_ASSET_TYPE_ID },
     ];
-    expect(groupAssetTypes(rows).map(group => [group.name, group.typeIds])).toEqual([["Active Directory", ["ad-a", "ad-b"]], ["File Share", ["fs-a"]]]);
-    expect(groupAssetTypes(rows, "org-b").map(group => group.typeIds)).toEqual([["ad-b"]]);
+    expect(groupAssetTypes(rows).map(group => [group.name, group.typeIds])).toEqual([["Active Directory", ["ad-a", "ad-b"]], ["Configurations", [CONFIGURATION_ASSET_TYPE_ID]], ["File Share", ["fs-a"]]]);
+    expect(groupAssetTypes(rows, "org-b").map(group => group.typeIds)).toEqual([["ad-b"], [CONFIGURATION_ASSET_TYPE_ID]]);
     const onChange = vi.fn();
     render(<TypePicker value={new Set()} onChange={onChange} assetTypes={rows} />);
     expect(screen.getAllByText("Active Directory")).toHaveLength(1);
     fireEvent.click(screen.getByRole("checkbox", { name: "Active Directory" }));
     expect([...onChange.mock.calls[0][0]]).toEqual(["ad-a", "ad-b"]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Configurations" }));
+    expect([...onChange.mock.calls[1][0]]).toEqual([CONFIGURATION_ASSET_TYPE_ID]);
   });
 });

@@ -13,6 +13,8 @@ from typing import Any
 
 from bifrost import UserError, context, roles, tables
 
+from modules import assets
+
 ADMIN_ROLE = "Bifrost Docs Administrator"
 EDITOR_ROLE = "Bifrost Docs Editor"
 READER_ROLE = "Bifrost Docs Reader"
@@ -106,7 +108,7 @@ async def require_unrestricted_or_admin(data: dict[str, Any] | None, noun: str =
 
 
 GRANTS_TABLE = "docs-type-grants"
-CORE_TYPES = ("documents", "passwords", "configurations", "locations", "domains", "ssl-certificates")
+CORE_TYPES = ("documents", "passwords", "locations", "domains", "ssl-certificates")
 ALL_ASSETS = "flexible-assets:*"
 # The customer default when an administrator has not chosen one: everything.
 DEFAULT_CUSTOMER_TYPES = (*CORE_TYPES, ALL_ASSETS)
@@ -128,13 +130,17 @@ _FILE_SEGMENTS = {"ssl-certificates": "ssl_certificates"}
 def grant_file_segment(type_key: str) -> str:
     """Storage path segment for a granted type; every custom-asset grant maps to ``flexible_assets``."""
     if type_key == ALL_ASSETS or type_key not in CORE_TYPES:
-        return "flexible_assets"
+        return assets.file_segment(type_key)
     return _FILE_SEGMENTS.get(type_key, type_key)
 
 
 def grant_file_prefixes(organization_id: str, type_key: str) -> dict[str, str]:
     segment = grant_file_segment(type_key)
-    return {"itglue_path_prefix": f"{organization_id}/itglue/{segment}", "bifrost_path_prefix": f"{organization_id}/bifrost/{segment}"}
+    prefixes = {f"{source}_path_prefix": f"{organization_id}/{source}/{segment}" for source in ("itglue", "bifrost")}
+    if type_key == ALL_ASSETS:
+        # All types includes files that retain their pre-upgrade path.
+        prefixes.update({f"legacy_{source}_prefix": f"{organization_id}/{source}/configurations" for source in ("itglue", "bifrost")})
+    return prefixes
 
 
 def caller_is_provider(ctx: Any = None) -> bool:
@@ -239,6 +245,8 @@ async def allowed_types(organization_id: str) -> set[str] | None:
 def type_allowed(allowed: set[str] | None, type_key: str, asset_type_id: str | None = None) -> bool:
     if allowed is None:
         return True
+    if type_key == "configurations":  # Legacy workflow input only.
+        type_key, asset_type_id = "flexible-assets", assets.CONFIGURATION_TYPE_ID
     if type_key == "flexible-assets":
         return ALL_ASSETS in allowed or bool(asset_type_id and asset_type_id in allowed)
     return type_key in allowed

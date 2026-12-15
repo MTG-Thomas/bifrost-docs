@@ -59,12 +59,14 @@ class RecordTables:
 
 @pytest.fixture
 def env(monkeypatch, revision_store):
+    from functions.upgrade import SEED_TYPE
     rows = {
-        (assets.ASSETS_TABLE, "cfg-1"): {"organization_id": "org-a", "name": "Firewall", "hostname": "fw-01", "restricted": False, "asset_kind": "configurations"},
+        (asset_traits.TYPES_TABLE, assets.CONFIGURATION_TYPE_ID): SEED_TYPE,
+        (assets.ASSETS_TABLE, "cfg-1"): {"organization_id": "org-a", "name": "Firewall", "traits": {"hostname": "fw-01"}, "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID, "restricted": False},
         ("docs-documents", "doc-1"): {"organization_id": "org-a", "name": "Runbook", "content": "Original", "restricted": False,
                                       "version_label": "2.0", "owner": "Operations", "last_reviewed_at": "2026-01-01", "next_review_at": "2026-07-01"},
         ("docs-passwords", "pw-1"): {"organization_id": "org-a", "name": "Admin", "restricted": False, "secret_ciphertext": "OLD", "secret_nonce": "N1", "has_password": True},
-        (assets.ASSETS_TABLE, "cfg-b"): {"organization_id": "org-b", "name": "Other", "restricted": False, "asset_kind": "configurations"},
+        (assets.ASSETS_TABLE, "cfg-b"): {"organization_id": "org-b", "name": "Other", "traits": {}, "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID, "restricted": False},
     }
     store = RecordTables(rows)
     ctx = SimpleNamespace(org_id="org-a", user_id="user-1", name="Pat", is_platform_admin=False, organization=SimpleNamespace(is_provider=False))
@@ -86,14 +88,14 @@ def env(monkeypatch, revision_store):
 def test_edit_keeps_a_revision_and_restore_brings_it_back(env) -> None:
     result = asyncio.run(revision_workflows.docs_update_record("configurations", "cfg-1", {"hostname": "fw-02"}))
     assert result["changed"] == ["Hostname"]
-    assert env.store.rows[(assets.ASSETS_TABLE, "cfg-1")]["hostname"] == "fw-02"
+    assert env.store.rows[(assets.ASSETS_TABLE, "cfg-1")]["traits"]["hostname"] == "fw-02"
 
     listed = asyncio.run(revision_workflows.docs_list_revisions("configurations", "cfg-1"))
     [revision] = listed["revisions"]
-    assert revision["changed"] == ["Hostname"] and revision["values"]["hostname"] == "fw-01" and revision["actor_name"] == "Pat"
+    assert revision["changed"] == ["Hostname"] and revision["values"]["traits"]["hostname"] == "fw-01" and revision["actor_name"] == "Pat"
 
     asyncio.run(revision_workflows.docs_restore_revision(revision["id"]))
-    assert env.store.rows[(assets.ASSETS_TABLE, "cfg-1")]["hostname"] == "fw-01"
+    assert env.store.rows[(assets.ASSETS_TABLE, "cfg-1")]["traits"]["hostname"] == "fw-01"
     actions = [row["action"] for row in env.revisions.rows.values()]
     assert sorted(actions) == ["edit", "restore"]  # the restore itself can be undone
     assert [audit["event_type"] for audit in env.store.audits] == ["record.updated", "record.restored"]
@@ -230,12 +232,12 @@ def test_concurrent_creation_replay_and_partial_update(env):
     assert env.store.writes == count
     assert sync({"primary_ip": "192.0.2.33"})["changed"] == ["Primary IP"]
     row = env.store.rows[assets.ASSETS_TABLE, first["record_id"]]
-    assert row["notes"] == "Private notes" and row["is_enabled"] is False
+    assert row["traits"]["notes"] == "Private notes" and row["is_enabled"] is False
     assert [a["event_type"] for a in env.store.audits] == ["record.created", "record.updated"]
     assert env.store.audits[-1]["metadata"] == {"fields": ["Primary IP"], "source": "rmm"}
     assert "Private notes" not in str(env.store.audits)
     assert sync({"primary_ip": None})["outcome"] == "updated"
-    assert row["primary_ip"] is None
+    assert row["traits"]["primary_ip"] is None
 
 
 def test_failed_audit_replays_once(env):
@@ -303,6 +305,21 @@ def test_custom_asset_history_preserves_hidden_and_restores_optional_fields(env)
     assert row["traits"] == {"model": "ABC", "secret": "hidden"}
     with pytest.raises(docs_access.UserError, match="protected"):
         sync({"traits": {"secret": "replacement"}}, kind)
+
+
+def test_seeded_configuration_type_uses_its_admin_edited_schema_through_flexible_assets(env):
+    provider(env)
+    env.store.rows[asset_traits.TYPES_TABLE, assets.CONFIGURATION_TYPE_ID] = {
+        "active": True,
+        "name": "Managed devices",
+        "fields": [{"key": "rack", "name": "Rack", "type": "text", "required": True}],
+    }
+    result = sync({"name": "Core switch", "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID,
+                   "traits": {"rack": "A12"}}, "flexible-assets")
+    assert env.store.rows[assets.ASSETS_TABLE, result["record_id"]]["traits"] == {"rack": "A12"}
+    assert sync({"name": "Renamed"}, "flexible-assets")["record_id"] == result["record_id"]
+    assert sync({"name": "Renamed"}, "flexible-assets")["outcome"] == "unchanged"
+    assert env.store.rows[assets.ASSETS_TABLE, result["record_id"]]["traits"] == {"rack": "A12"}
 
 
 def test_sync_rechecks_permissions_and_restrictions(env, docs_roles, monkeypatch):
@@ -403,15 +420,15 @@ def test_cross_kind_conversion_recovery_and_retype(env, monkeypatch):
     monkeypatch.setattr(env.store, "update", original)
     assert sync(values, "flexible-assets", "org-b")["record_id"] == rid
     asset = env.store.rows[assets.ASSETS_TABLE, rid]
-    assert asset["asset_kind"] == "flexible-assets" and asset["organization_id"] == "org-b" and asset["is_enabled"] is False and asset["name"] == "Edge"
-    assert asset["notes"] is None and asset["raw"] is None and asset["secret_refs"] is None
+    assert asset["flexible_asset_type_id"] == "switch" and asset["organization_id"] == "org-b" and asset["is_enabled"] is False and asset["name"] == "Edge"
+    assert asset["raw"] is None and asset["secret_refs"] is None
     assert len(env.store.audits) == 2
     assert sync({"flexible_asset_type_id": "firewall"}, "flexible-assets", "org-b")["record_id"] == rid
     assert asset["flexible_asset_type_id"] == "firewall" and asset["traits"] == {"model": "ABC"}
     assert sync({"configuration_type_name": "Router"}, org="org-b")["record_id"] == rid
-    assert env.store.rows[assets.ASSETS_TABLE, rid]["asset_kind"] == "configurations"
+    assert env.store.rows[assets.ASSETS_TABLE, rid]["flexible_asset_type_id"] == assets.CONFIGURATION_TYPE_ID
     assert env.store.rows[assets.ASSETS_TABLE, rid]["name"] == "Edge"
-    assert env.store.rows[assets.ASSETS_TABLE, rid]["traits"] is None
+    assert env.store.rows[assets.ASSETS_TABLE, rid]["traits"] == {"configuration_type_name": "Router"}
 
 
 @pytest.mark.parametrize("allowed", [{"org-a"}, {"org-b"}])

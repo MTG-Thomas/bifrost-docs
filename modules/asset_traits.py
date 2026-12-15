@@ -15,7 +15,7 @@ from typing import Any
 
 from bifrost import UserError, tables
 
-from modules import assets, docs_access
+from modules import docs_access
 
 TYPES_TABLE = "docs-flexible-asset-types"
 
@@ -144,8 +144,6 @@ def _validate_value(field: Mapping[str, Any], value: Any) -> None:
 
 
 async def _type(organization_id: str, type_id: str) -> dict[str, Any]:
-    if type_id == assets.CONFIGURATION_TYPE_ID:
-        raise UserError("The configuration type is reserved for configurations.")
     row = await tables.get(TYPES_TABLE, type_id)
     if row is None:
         raise UserError("Asset type not found")
@@ -171,7 +169,7 @@ async def compatible_traits(existing: dict, target_type: str) -> dict:
     return carried
 
 
-async def validate_asset(organization_id: str, existing: dict, changes: dict, *, restore: bool = False) -> dict:
+async def validate_asset(organization_id: str, existing: dict, changes: dict, *, restore: bool = False, validated_interfaces: bool = False) -> dict:
     """Validate an authored asset write and return changes with merged traits.
 
     ``existing`` is empty when creating a record.  Edits retain their type and
@@ -230,7 +228,11 @@ async def validate_asset(organization_id: str, existing: dict, changes: dict, *,
             raise UserError(f"{key} is not defined by this asset type")
         if field["kind"] not in _EDITABLE_TYPES:
             raise UserError(f"{field['name']} is not editable")
-        _validate_value(field, value)
+        # The old integration API has already validated interface objects.
+        # Revision values also originate in stored records, not editable input.
+        if not (field["kind"] == "textbox" and isinstance(value, list)
+                and (restore or (validated_interfaces and key == "interfaces"))):
+            _validate_value(field, value)
         merged[key] = value
 
     for field in fields.values():

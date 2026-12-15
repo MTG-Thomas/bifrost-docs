@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import type { AssetKind } from "@/lib/catalog";
 import { TableAccessDeniedError } from "bifrost";
 import { REVISION_WORKFLOWS } from "./RevisionHistory";
 import { tables, useWorkflowMutation } from "@/lib/data";
@@ -10,7 +9,7 @@ import { BfDialog } from "./bifrost/BfDialog";
 
 export function RecordEnabledAction({ table, recordKind, recordId, organizationId, name, singular, enabled, imported, disabled, onUpdated }: {
   table: string;
-  recordKind: AssetKind | null;
+  recordKind: string | null;
   recordId: string;
   organizationId: string;
   name: string;

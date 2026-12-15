@@ -41,7 +41,7 @@ describe("asset type realtime data", () => {
     expect(await screen.findAllByRole("button", { name: /Endpoints/ })).toHaveLength(1);
     expect(screen.getByText("1,537")).toBeInTheDocument();
     expect(mocks.query.mock.calls.filter(([table]) => table === "docs-assets")).toHaveLength(1);
-    expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ where: { asset_kind: "flexible-assets", is_enabled: { ne: false }, flexible_asset_type_id: { in: copies.map(row => row.id) } } }));
+    expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ where: { is_enabled: { ne: false }, flexible_asset_type_id: { in: copies.map(row => row.id) } } }));
   });
 
   it("subscribes using canonical scoped type and asset UUIDs", async () => {

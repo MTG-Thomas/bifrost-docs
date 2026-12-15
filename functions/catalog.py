@@ -101,7 +101,6 @@ async def docs_search_catalog(
 
     specs = (
         ("document", "docs-documents", "name", "content"),
-        ("configuration", assets.ASSETS_TABLE, "name", "hostname", "configurations"),
         ("location", "docs-locations", "name", "city"),
         ("flexible_asset", assets.ASSETS_TABLE, "name", None, "flexible-assets"),
         ("password_metadata", "docs-passwords", "name", "username"),
@@ -110,7 +109,6 @@ async def docs_search_catalog(
     )
     destination_routes = {
         "document": "documents",
-        "configuration": "configurations",
         "location": "locations",
         "flexible_asset": "flexible-assets",
         "password_metadata": "passwords",
@@ -121,7 +119,7 @@ async def docs_search_catalog(
     # unless the caller is a Docs Administrator.
     include_restricted = await caller_is_docs_admin()
     granted = await allowed_types(target_org_id)
-    type_keys = {"document": "documents", "configuration": "configurations", "location": "locations", "flexible_asset": "flexible-assets", "password_metadata": "passwords", "domain": "domains", "ssl_certificate": "ssl-certificates"}
+    type_keys = {"document": "documents", "location": "locations", "flexible_asset": "flexible-assets", "password_metadata": "passwords", "domain": "domains", "ssl_certificate": "ssl-certificates"}
     restricted_tables = {"docs-documents", "docs-passwords", assets.ASSETS_TABLE, "docs-domains", "docs-ssl-certificates"}
     results: list[dict[str, Any]] = []
     specs = tuple(item if len(item) == 5 else (*item, None) for item in specs)

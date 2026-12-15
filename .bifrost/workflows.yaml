@@ -925,3 +925,25 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 86400
+  eb9b5368-3267-4d79-85e3-dd1f749aa080:
+    id: eb9b5368-3267-4d79-85e3-dd1f749aa080
+    name: docs_navigation
+    path: functions/navigation.py
+    function_name: docs_navigation
+    type: workflow
+    description: Read the shared Docs sidebar layout.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Administrator', 'Bifrost Docs Editor', 'Bifrost Docs Reader']
+    timeout_seconds: 120
+  094bd68a-bc44-40ac-9b00-0d946992f3c3:
+    id: 094bd68a-bc44-40ac-9b00-0d946992f3c3
+    name: docs_save_navigation
+    path: functions/navigation.py
+    function_name: docs_save_navigation
+    type: workflow
+    description: Save the shared Docs sidebar layout.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Administrator']
+    timeout_seconds: 120

@@ -13,6 +13,15 @@ import { DocsUpgradeGate } from "./DocsUpgradeGate";
 afterEach(() => { cleanup(); mocks.mutate.mockReset(); mocks.status = { state: "required", can_run: true, phase: "prepare", processed: 0, total: 10 }; });
 
 describe("DocsUpgradeGate", () => {
+  it("never flashes a migration prompt on an empty install", async () => {
+    mocks.mutate.mockResolvedValue({ ...mocks.status, state: "complete", can_run: false });
+    render(<DocsUpgradeGate><div>Application content</div></DocsUpgradeGate>);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText("Application content")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.mutate).toHaveBeenCalledTimes(1);
+  });
+
   it("blocks the application, starts an admin-approved upgrade, and exposes progress", async () => {
     mocks.mutate.mockImplementation(async (ref: string) => ref.endsWith("docs_upgrade_status") ? mocks.status : {});
     render(<DocsUpgradeGate><div>Application content</div></DocsUpgradeGate>);

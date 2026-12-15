@@ -26,10 +26,12 @@ vi.mock("bifrost", async () => ({
   FilePolicyError: class FilePolicyError extends Error {},
   TableAccessDeniedError: class TableAccessDeniedError extends Error {},
   files: { download: mocks.download, upload: mocks.upload, delete: vi.fn() },
-  tables: { query: (await import("@/test-index")).withIndexReads((...args) => mocks.query(...args), organizationId => mocks.index({ organization_id: organizationId })), get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete, subscribe: mocks.subscribe },
+  tables: { query: (await import("@/test-index")).withIndexReads((...args) => mocks.query(...args), organizationId => mocks.index({ organization_id: organizationId })), get: (table: string, id: string, ...args: unknown[]) => table === "docs-flexible-asset-types" && id === CONFIGURATION_ASSET_TYPE_ID ? Promise.resolve(configurationType) : mocks.get(table, id, ...args), insert: mocks.insert, update: mocks.update, delete: mocks.delete, subscribe: mocks.subscribe },
   useBifrostContext: () => ({ authedFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => mocks.viewer }) }),
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: reference === "functions/catalog.py::docs_list_organizations"
     ? async () => ({ caller_mode: "picker", own_organization_id: null, organizations: [{ id: "org-1", name: "Northern Star" }] })
+    : reference === "functions/navigation.py::docs_navigation"
+      ? async () => ({ sections: [{ id: "core", name: "Core", items: ["passwords","locations","documents","domains","ssl-certificates"] }], unsectioned: [], can_edit: true })
     : reference === "functions/upgrade.py::docs_upgrade_status" || reference === "functions/upgrade.py::docs_run_upgrade"
       ? async () => ({ state: "complete", can_run: false, phase: "", processed: 0, total: 0 })
     : (values: unknown) => mocks.mutate(reference, values) }),
@@ -41,6 +43,11 @@ vi.mock("./components/bifrost/BfDialog", () => ({
 }));
 
 import App from "./App";
+import { CONFIGURATION_ASSET_TYPE_ID } from "./lib/catalog";
+
+const configurationType = { id: CONFIGURATION_ASSET_TYPE_ID, data: { name: "Configurations", active: true, source_system: "bifrost",
+  fields: Object.entries({ asset_tag: "Asset tag", ip_address: "IP address", mac_address: "MAC address", notes: "Notes", configuration_type_name: "Type", configuration_status_name: "Status" })
+    .map(([key, name]) => ({ key, name, type: key === "notes" ? "textbox" : "text", show_in_list: true })) } };
 
 const draft = { id: "document-1", data: { name: "Draft runbook", content: "Draft content", source_system: "bifrost", status: "draft", organization_id: "org-1", restricted: false } };
 
@@ -221,21 +228,21 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("warns about imported-field replacement when editing rather than while reading", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "Edge firewall", source_system: "itglue", organization_id: "org-1" } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Edge firewall", source_system: "itglue", organization_id: "org-1" } });
     renderApp("/org/org-1/configurations/config-1");
     await screen.findByRole("heading", { name: "Edge firewall" });
     expect(screen.queryByText(/Your edits remain available until/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(within(screen.getByRole("dialog", { name: "Edit configuration" })).getByText(/Your edits remain available until/)).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Edit asset" })).getByText(/Your edits remain available until/)).toBeInTheDocument();
   });
 
   it.each([
-    ["configurations", "configuration", "docs-assets"],
+    ["configurations", "asset", "docs-assets"],
     ["locations", "location", "docs-locations"],
-    ["flexible-assets", "custom asset", "docs-assets"],
+    ["flexible-assets", "asset", "docs-assets"],
   ])("changes %s enabled state from its detail with explicit record scope", async (kind, singular, table) => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
-    mocks.get.mockResolvedValue({ id: "record-1", data: { asset_kind: kind, name: "Native record", source_system: "bifrost", organization_id: "org-1", is_enabled: true, restricted: false } });
+    mocks.get.mockResolvedValue({ id: "record-1", data: { flexible_asset_type_id: kind === "configurations" ? CONFIGURATION_ASSET_TYPE_ID : "type-1", name: "Native record", source_system: "bifrost", organization_id: "org-1", is_enabled: true, restricted: false } });
     renderApp(`/org/org-1/${kind}/record-1`);
     fireEvent.click(await screen.findByRole("button", { name: `Disable ${singular}` }));
     const confirmation = screen.getByRole("dialog", { name: `Disable ${singular}?` });
@@ -244,23 +251,23 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
     expect(mocks.update).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: `Disable ${singular}` }));
-    mocks.get.mockResolvedValue({ id: "record-1", data: { asset_kind: kind, name: "Native record", source_system: "bifrost", organization_id: "org-1", is_enabled: false, restricted: false } });
+    mocks.get.mockResolvedValue({ id: "record-1", data: { flexible_asset_type_id: kind === "configurations" ? CONFIGURATION_ASSET_TYPE_ID : "type-1", name: "Native record", source_system: "bifrost", organization_id: "org-1", is_enabled: false, restricted: false } });
     fireEvent.click(within(screen.getByRole("dialog", { name: `Disable ${singular}?` })).getByRole("button", { name: "Disable record" }));
     if (kind === "locations") await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(table, "record-1", { is_enabled: false }, "org-1"));
-    else await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind, record_id: "record-1", values: { is_enabled: false } }));
+    else await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "flexible-assets", record_id: "record-1", values: { is_enabled: false } }));
     expect(await screen.findByRole("button", { name: `Enable ${singular}` })).toBeEnabled();
     expect(screen.getByText("Disabled")).toBeVisible();
   });
 
   it("warns about source overwrite only when confirming an imported enabled-state change", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "Imported firewall", source_system: "itglue", organization_id: "org-1", is_enabled: false } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Imported firewall", source_system: "itglue", organization_id: "org-1", is_enabled: false } });
     renderApp("/configurations/config-1");
-    fireEvent.click(await screen.findByRole("button", { name: "Enable configuration" }));
-    const confirmation = screen.getByRole("dialog", { name: "Enable configuration?" });
+    fireEvent.click(await screen.findByRole("button", { name: "Enable asset" }));
+    const confirmation = screen.getByRole("dialog", { name: "Enable asset?" });
     expect(within(confirmation).getByText(/IT Glue may overwrite/)).toBeVisible();
     fireEvent.click(within(confirmation).getByRole("button", { name: "Enable record" }));
-    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "configurations", record_id: "config-1", values: { is_enabled: true } }));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "flexible-assets", record_id: "config-1", values: { is_enabled: true } }));
   });
 
   it.each([
@@ -270,7 +277,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     ["documents", ["Bifrost Docs Administrator"], false],
   ])("hides enabled-state actions for unsupported or unauthorized %s details", async (kind, roles, restricted) => {
     mocks.viewer = { is_superuser: false, roles };
-    mocks.get.mockResolvedValue({ id: "record-1", data: { asset_kind: kind, name: "Read-only record", source_system: "bifrost", organization_id: "org-1", is_enabled: false, restricted } });
+    mocks.get.mockResolvedValue({ id: "record-1", data: { flexible_asset_type_id: kind === "configurations" ? CONFIGURATION_ASSET_TYPE_ID : "type-1", name: "Read-only record", source_system: "bifrost", organization_id: "org-1", is_enabled: false, restricted } });
     renderApp(`/org/org-1/${kind}/record-1`);
     await screen.findByRole("heading", { name: "Read-only record" });
     expect(screen.queryByRole("button", { name: /^(Enable|Disable) / })).not.toBeInTheDocument();
@@ -279,26 +286,26 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it.each([new Error("permission denied"), null])("preserves enabled state after failed or missing-record updates: %s", async (failure) => {
     mocks.viewer = { is_superuser: true, roles: [] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
     if (failure) mocks.mutate.mockRejectedValue(failure); else mocks.mutate.mockResolvedValue(null);
     renderApp("/org/org-1/configurations/config-1");
-    fireEvent.click(await screen.findByRole("button", { name: "Disable configuration" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Disable configuration?" })).getByRole("button", { name: "Disable record" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Disable asset" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Disable asset?" })).getByRole("button", { name: "Disable record" }));
     expect(await screen.findByText(failure ? "Your Bifrost role cannot change this record." : "This record is no longer available. Refresh the page before trying again.")).toBeVisible();
-    expect(screen.getByRole("dialog", { name: "Disable configuration?" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Disable configuration" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Enable configuration" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Disable asset?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Disable asset" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Enable asset" })).not.toBeInTheDocument();
   });
 
   it("prevents duplicate enabled-state writes while saving and disables the action during editing", async () => {
     let complete: ((value: unknown) => void) | undefined;
     mocks.viewer = { is_superuser: true, roles: [] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
     mocks.mutate.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
     renderApp("/org/org-1/configurations/config-1");
-    const action = await screen.findByRole("button", { name: "Disable configuration" });
+    const action = await screen.findByRole("button", { name: "Disable asset" });
     fireEvent.click(action);
-    const confirmation = screen.getByRole("dialog", { name: "Disable configuration?" });
+    const confirmation = screen.getByRole("dialog", { name: "Disable asset?" });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Disable record" }));
     expect(action).toBeDisabled();
     const saving = within(confirmation).getByRole("button", { name: "Saving" });
@@ -313,37 +320,37 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("keeps the confirmed enabled-state action stable through a realtime record change", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
-    mocks.get.mockResolvedValue({ id: "config-1", table_id: "configuration-table", data: { asset_kind: "configurations", name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
+    mocks.get.mockResolvedValue({ id: "config-1", table_id: "configuration-table", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
     renderApp("/org/org-1/configurations/config-1");
-    fireEvent.click(await screen.findByRole("button", { name: "Disable configuration" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Disable asset" }));
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("configuration-table", expect.anything(), expect.any(Function), expect.any(Function)));
-    mocks.get.mockResolvedValue({ id: "config-1", table_id: "configuration-table", data: { asset_kind: "configurations", name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: false } });
+    mocks.get.mockResolvedValue({ id: "config-1", table_id: "configuration-table", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: false } });
     const onEvent = mocks.subscribe.mock.calls.find(([table]) => table === "configuration-table")![2];
     act(() => onEvent({ type: "document_change" }));
-    await screen.findByRole("button", { name: "Enable configuration" });
-    const confirmation = screen.getByRole("dialog", { name: "Disable configuration?" });
+    await screen.findByRole("button", { name: "Enable asset" });
+    const confirmation = screen.getByRole("dialog", { name: "Disable asset?" });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Disable record" }));
-    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "configurations", record_id: "config-1", values: { is_enabled: false } }));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "flexible-assets", record_id: "config-1", values: { is_enabled: false } }));
   });
 
   it("keeps the enabled-state trigger available for focus restoration during a background read", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
-    mocks.get.mockResolvedValue({ id: "config-1", table_id: "configuration-table", data: { asset_kind: "configurations", name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
+    mocks.get.mockResolvedValue({ id: "config-1", table_id: "configuration-table", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
     renderApp("/org/org-1/configurations/config-1");
-    const action = await screen.findByRole("button", { name: "Disable configuration" });
+    const action = await screen.findByRole("button", { name: "Disable asset" });
     fireEvent.click(action);
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("configuration-table", expect.anything(), expect.any(Function), expect.any(Function)));
     mocks.get.mockImplementation(() => new Promise(() => {}));
     const onEvent = mocks.subscribe.mock.calls.find(([table]) => table === "configuration-table")![2];
     act(() => onEvent({ type: "document_change" }));
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("dialog", { name: "Disable configuration?" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Disable asset?" })).toBeInTheDocument();
     expect(action).toBeEnabled();
   });
 
   it("keeps imported record details focused on the record and its source link", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "Edge firewall", source_system: "itglue", source_id: "source-42", source_url: "https://example.invalid/configuration", organization_id: "org-1" } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Edge firewall", source_system: "itglue", source_id: "source-42", source_url: "https://example.invalid/configuration", organization_id: "org-1" } });
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     try {
       renderApp("/org/org-1/configurations/config-1");
@@ -354,9 +361,9 @@ describe("Bifrost Docs write access and confirmations", () => {
       expect(screen.queryByText("source-42")).not.toBeInTheDocument();
       expect(document.querySelector(".wiki-doc__source")).toHaveTextContent("IT Glue");
       const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-      expect(within(crumbs).getByRole("link", { name: "Configurations" })).toBeInTheDocument();
+      expect(within(crumbs).getByRole("link", { name: "Assets" })).toBeInTheDocument();
       expect(within(crumbs).getByText("Edge firewall")).toHaveAttribute("aria-current", "page");
-      fireEvent.click(screen.getByRole("button", { name: "More configuration actions" }));
+      fireEvent.click(screen.getByRole("button", { name: "More asset actions" }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Open in IT Glue" }));
       expect(open).toHaveBeenCalledWith("https://example.invalid/configuration", "_blank", "noopener,noreferrer");
       expect(screen.getByText("No related items yet.")).toBeInTheDocument();
@@ -365,13 +372,13 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("describes a native record deletion without an unrelated source-sync warning", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "Native firewall", source_system: "bifrost", organization_id: "org-1" } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Native firewall", source_system: "bifrost", organization_id: "org-1" } });
     renderApp("/org/org-1/configurations/config-1");
     await screen.findByRole("heading", { level: 1, name: "Native firewall" });
-    fireEvent.click(screen.getByRole("button", { name: "More configuration actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "More asset actions" }));
     expect(screen.queryByRole("menuitem", { name: "Open in IT Glue" })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete configuration" }));
-    const dialog = screen.getByRole("dialog", { name: "Delete Configuration?" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete asset" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Asset?" });
     expect(within(dialog).getByText("This removes the record from Bifrost Docs.")).toBeInTheDocument();
     expect(within(dialog).queryByText(/IT Glue/)).not.toBeInTheDocument();
     expect(mocks.delete).not.toHaveBeenCalled();
@@ -393,9 +400,9 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/browse");
     const picker = await screen.findByRole("combobox", { name: "Record type" });
     fireEvent.click(picker);
-    fireEvent.click(screen.getByRole("option", { name: "Configurations" }));
-    await screen.findByRole("table", { name: "Configurations" });
-    expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.any(Object));
+    fireEvent.click(screen.getByRole("option", { name: "Assets" }));
+    await screen.findByLabelText("Search assets");
+    expect(mocks.query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.any(Object));
   });
 
   it("keeps browsing available to readers while hiding write controls", async () => {
@@ -573,7 +580,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("offers the same attachment upload control for supported non-document records", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
     mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
       ? { documents: [{ id: "attachment-9", data: { file_name: "gonorthern-star.pem", content_type: "application/x-pem", size_bytes: 19419 } }], total: 1 }
       : { documents: [], total: 0 });
@@ -703,7 +710,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("registers a configuration attachment with its normalized parent type and canonical path", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
     mocks.query.mockResolvedValue({ documents: [], total: 0 });
     const randomUUID = vi.spyOn(crypto, "randomUUID").mockReturnValue("cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f");
     renderApp("/configurations/config-1");
@@ -718,7 +725,7 @@ describe("Bifrost Docs write access and confirmations", () => {
       "functions/attachments.py::docs_register_attachment",
       expect.objectContaining({
         parent_document_id: "config-1",
-        parent_type: "configurations",
+        parent_type: "flexible_assets",
         storage_path: "org-1/bifrost/configurations/config-1/cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f/network_guide.pdf",
       }),
     ));
@@ -791,7 +798,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   });
 
   it("contains nested imported tables within their outer notes scroller", async () => {
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "NETBIRD", organization_id: "org-1", notes: '<table><tr><td>Outer cell<table><tr><td>Nested cell</td></tr></table></td></tr></table><script>window.tableExecuted=true</script>' } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "NETBIRD", organization_id: "org-1", traits: { notes: '<table><tr><td>Outer cell<table><tr><td>Nested cell</td></tr></table></td></tr></table><script>window.tableExecuted=true</script>' } } });
     renderApp("/configurations/config-1");
     const region = await screen.findByRole("region", { name: "Table 1" });
     expect(within(region).getAllByRole("table")).toHaveLength(2);
@@ -800,10 +807,10 @@ describe("Bifrost Docs write access and confirmations", () => {
   });
 
   it("renders imported notes as sanitized rich text", async () => {
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", name: "NETBIRD", organization_id: "org-1", notes: '<p><strong>Restart gateway</strong></p><script>window.notesExecuted=true</script><img src="x" onerror="alert(1)">' } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "NETBIRD", organization_id: "org-1", traits: { notes: '<p><strong>Restart gateway</strong></p><script>window.notesExecuted=true</script><img src="x" onerror="alert(1)">' } } });
     renderApp("/configurations/config-1");
     expect(await screen.findByText("Restart gateway")).toHaveProperty("tagName", "STRONG");
-    const notes = screen.getByRole("heading", { name: "Notes" }).closest("section")!;
+    const notes = screen.getByText("Restart gateway").closest("section")!;
     expect(notes.querySelector("script")).toBeNull();
     expect(notes.querySelector("[onerror]")).toBeNull();
   });
@@ -977,29 +984,26 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Documents");
   });
 
-  it("scopes an organization configuration list and exposes named taxonomy filters", async () => {
+  it("scopes old configuration bookmarks to the seeded asset type and displays its fields", async () => {
     mocks.query.mockImplementation(async (table: string) => {
-      if (table === "docs-assets") return { documents: [{ id: "config-1", data: { asset_kind: "configurations", name: "Edge firewall", configuration_type_name: "Firewall", configuration_status_name: "Active", organization_id: "org-1" } }], total: 1 };
-      if (table === "docs-configuration-types") return { documents: [{ id: "type-1", data: { name: "Firewall", active: true } }], total: 1 };
-      if (table === "docs-configuration-statuses") return { documents: [{ id: "status-1", data: { name: "Active", active: true } }], total: 1 };
+      if (table === "docs-assets") return { documents: [{ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Edge firewall", traits: { configuration_type_name: "Firewall", configuration_status_name: "Active" }, organization_id: "org-1" } }], total: 1 };
+      if (table === "docs-flexible-asset-types") return { documents: [configurationType], total: 1 };
       return { documents: [], total: 0 };
     });
     renderApp("/org/org-1/configurations");
 
     expect(await screen.findByRole("heading", { name: "Configurations" })).toBeInTheDocument();
-    const typeFilter = screen.getByRole("combobox", { name: "Type" });
-    expect(typeFilter).toHaveTextContent("All types");
-    fireEvent.click(typeFilter);
-    expect(await screen.findByRole("option", { name: "Firewall" })).toBeInTheDocument();
+    expect(await screen.findByText("Firewall")).toBeVisible();
+    expect(screen.getByText("Active")).toBeVisible();
     await waitFor(() => expect(mocks.query).toHaveBeenCalledWith(
       "docs-assets",
-      expect.objectContaining({ where: expect.objectContaining({ organization_id: "org-1" }) }),
+      expect.objectContaining({ where: expect.objectContaining({ organization_id: "org-1", flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID }) }),
     ));
   });
 
   it("sorts catalog pages through the table query before changing pages", async () => {
     mocks.query.mockImplementation(async (table: string) => table === "docs-assets"
-      ? { documents: [{ id: "config-1", data: { asset_kind: "configurations", name: "Edge firewall", organization_id: "org-1" } }], total: 1 }
+      ? { documents: [{ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Edge firewall", organization_id: "org-1" } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/org/org-1/configurations");
 
@@ -1014,23 +1018,25 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("persists the legacy configuration metadata fields on creation", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-asset-types"
+      ? { documents: [configurationType], total: 1 } : { documents: [], total: 0 });
     renderApp("/org/org-1/configurations");
 
-    fireEvent.click(await screen.findByRole("button", { name: "New configuration" }));
+    fireEvent.click(await screen.findByRole("button", { name: "New asset" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Edge firewall" } });
-    fireEvent.change(screen.getByLabelText("Asset tag"), { target: { value: "IT-99" } });
+    fireEvent.change(await screen.findByLabelText("Asset tag"), { target: { value: "IT-99" } });
     fireEvent.change(screen.getByLabelText("IP address"), { target: { value: "10.0.0.1" } });
     fireEvent.change(screen.getByLabelText("MAC address"), { target: { value: "00:11:22:33:44:55" } });
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Perimeter device" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create configuration" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create asset" }));
 
     await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(
       "functions/record_writes.py::docs_create_record",
-      { organization_id: "org-1", kind: "configurations", request_id: expect.any(String), values: expect.objectContaining({
-        asset_tag: "IT-99",
+      { organization_id: "org-1", kind: "flexible-assets", request_id: expect.any(String), values: expect.objectContaining({
+        flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, traits: expect.objectContaining({ asset_tag: "IT-99",
         ip_address: "10.0.0.1",
         mac_address: "00:11:22:33:44:55",
-        notes: "Perimeter device",
+        notes: "Perimeter device" }),
       }) },
     ));
   });
@@ -1050,7 +1056,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getAllByRole("button", { name: /Active Directory/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: /Active Directory/ }));
     // The global list is the regular list page without an organization filter.
-    await screen.findByRole("table", { name: "Custom assets" });
+    await screen.findByRole("table", { name: "Assets" });
     await waitFor(() => {
       expect(mocks.query).toHaveBeenCalledWith(
         "docs-assets",
@@ -1069,12 +1075,12 @@ describe("Bifrost Docs write access and confirmations", () => {
     });
     renderApp("/browse?type=flexible-assets");
     await screen.findByRole("button", { name: /Endpoints/ });
-    fireEvent.change(screen.getByLabelText("Search custom assets"), { target: { value: "Router" } });
-    const results = await screen.findByRole("table", { name: "Custom assets" });
+    fireEvent.change(screen.getByLabelText("Search assets"), { target: { value: "Router" } });
+    const results = await screen.findByRole("table", { name: "Assets" });
     expect(within(results).getByText("Matching Router")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     await screen.findByRole("button", { name: /Endpoints/ });
-    expect(screen.queryByRole("table", { name: "Custom assets" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Assets" })).not.toBeInTheDocument();
   });
 
   it("confirms a selected document archive, including imported documents, before invoking the bulk workflow", async () => {
@@ -1172,23 +1178,23 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it("restores a bookmarked disabled view and resets pagination while preserving search and taxonomy filters", async () => {
+  it("restores a bookmarked disabled view and resets pagination while preserving search and asset type", async () => {
     mocks.query.mockImplementation(async (table: string) => table === "docs-assets"
       ? { documents: [{ id: "record-1", data: { name: "Edge firewall", organization_id: "org-1" } }], total: 60 }
       : { documents: [], total: 0 });
     renderApp("/org/org-1/configurations?q=Edge&page=3&configurationType=Firewall&configurationStatus=Active&showDisabled=1");
     const toggle = await screen.findByRole("switch", { name: "Show disabled" });
     expect(toggle).toHaveAttribute("aria-checked", "true");
-    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ offset: 50, where: { asset_kind: "configurations", organization_id: "org-1", name: { contains: "Edge" }, configuration_type_name: "Firewall", configuration_status_name: "Active" } })));
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ offset: 50, where: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, organization_id: "org-1", name: { contains: "Edge" } } })));
     fireEvent.click(toggle);
-    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ offset: 0, where: { asset_kind: "configurations", organization_id: "org-1", name: { contains: "Edge" }, configuration_type_name: "Firewall", configuration_status_name: "Active", is_enabled: { ne: false } } })));
-    expect(screen.getByRole("textbox", { name: "Search configurations" })).toHaveValue("Edge");
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ offset: 0, where: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, organization_id: "org-1", name: { contains: "Edge" }, is_enabled: { ne: false } } })));
+    expect(screen.getByRole("textbox", { name: "Search assets" })).toHaveValue("Edge");
   });
 
   it("clears selected record actions when the disabled filter changes", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-assets"
-      ? { documents: [{ id: "config-1", data: { asset_kind: "configurations", name: "Edge firewall", organization_id: "org-1", is_enabled: true } }], total: 1 }
+      ? { documents: [{ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Edge firewall", organization_id: "org-1", is_enabled: true } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/org/org-1/configurations");
     await screen.findByText("Edge firewall");
@@ -1249,7 +1255,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   it("confirms a bounded configuration disable before table updates", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-assets"
-      ? { documents: [{ id: "config-1", data: { asset_kind: "configurations", name: "Edge firewall", organization_id: "org-1", is_enabled: true, source_system: "itglue" } }], total: 1 }
+      ? { documents: [{ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "Edge firewall", organization_id: "org-1", is_enabled: true, source_system: "itglue" } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/org/org-1/configurations");
 
@@ -1257,11 +1263,11 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select row config-1" }));
     fireEvent.click(screen.getByRole("button", { name: "Disable selected" }));
-    const confirmation = await screen.findByRole("dialog", { name: "Disable selected configurations?" });
+    const confirmation = await screen.findByRole("dialog", { name: "Disable selected assets?" });
     expect(mocks.update).not.toHaveBeenCalled();
     expect(within(confirmation).getByText(/IT Glue may overwrite/)).toBeInTheDocument();
-    fireEvent.click(within(confirmation).getByRole("button", { name: "Disable 1 configuration" }));
-    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "configurations", record_id: "config-1", values: { is_enabled: false } }));
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Disable 1 asset" }));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/revisions.py::docs_update_record", { kind: "flexible-assets", record_id: "config-1", values: { is_enabled: false } }));
   });
 
   it("requires an explicit confirmation before publishing a native draft", async () => {
@@ -1377,12 +1383,12 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it.each([
     ["documents", "docs-documents", "/org/org-1/documents/document-1"],
-    ["configurations", "docs-assets", "/org/org-1/configurations/document-1"],
+    ["flexible_assets", "docs-assets", "/org/org-1/configurations/document-1"],
     ["locations", "docs-locations", "/org/org-1/locations/document-1"],
     ["flexible_assets", "docs-assets", "/org/org-1/assets/type-1/document-1"],
   ])("loads attachments beyond the first page for %s with unchanged parent and organization filters", async (parentType, parentTable, route) => {
     const attachments = Array.from({ length: 205 }, (_, index) => ({ id: `file-${index}`, data: { organization_id: "org-1", parent_id: draft.id, parent_type: parentType, file_name: `Evidence ${index}.txt`, size_bytes: 20 } }));
-    mocks.get.mockImplementation(async (table: string) => table === parentTable ? { ...draft, data: { ...draft.data, asset_kind: parentType.replace("_", "-") } } : { id: "type-1", data: { name: "Runbook type" } });
+    mocks.get.mockImplementation(async (table: string) => table === parentTable ? { ...draft, data: { ...draft.data, flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID } } : { id: "type-1", data: { name: "Runbook type" } });
     mocks.query.mockImplementation(async (table: string, options) => table === "docs-attachments"
       ? { documents: attachments.slice(options.offset ?? 0, (options.offset ?? 0) + options.limit), total: attachments.length, table_id: "canonical-attachments" }
       : { documents: [], total: 0 });
@@ -1471,7 +1477,7 @@ describe("Bifrost Docs write access and confirmations", () => {
       if (refreshing) return new Promise(resolve => { completeRefresh = resolve; });
       return { documents, total: documents.length, table_id: tableId };
     });
-    mocks.get.mockResolvedValue({ ...draft, data: { ...draft.data, asset_kind: "configurations" } });
+    mocks.get.mockResolvedValue({ ...draft, data: { ...draft.data, asset_kind: "flexible-assets" } });
     const view = renderApp("/org/org-1/configurations/document-1");
     await waitFor(() => expect(view.container.querySelector(`${selector} li`)).toBeInTheDocument());
     const list = view.container.querySelector(`${selector} ul`)!;
@@ -1499,8 +1505,8 @@ describe("Bifrost Docs write access and confirmations", () => {
       : { documents: [], total: 0 });
     mocks.get.mockResolvedValue({ id: "type-1", data: { organization_id: "org-1", fields: [{ key: "hostname", name: "Hostname", type: "text" }] } });
     renderApp("/org/org-1/assets");
-    fireEvent.click(await screen.findByRole("button", { name: "New custom asset" }));
-    const dialog = await screen.findByRole("dialog", { name: "New custom asset" });
+    fireEvent.click(await screen.findByRole("button", { name: "New asset" }));
+    const dialog = await screen.findByRole("dialog", { name: "New asset" });
     const picker = within(dialog).getByRole("combobox", { name: "Asset type" });
     expect(within(dialog).queryByLabelText("Flexible asset type ID")).not.toBeInTheDocument();
     await waitFor(() => expect(picker).toBeEnabled());
@@ -1508,7 +1514,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Network devices" }));
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Edge router" } });
     fireEvent.change(await within(dialog).findByLabelText("Hostname"), { target: { value: "edge-01" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create custom asset" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create asset" }));
     await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/record_writes.py::docs_create_record", { organization_id: "org-1", request_id: expect.any(String), kind: "flexible-assets", values: expect.objectContaining({ flexible_asset_type_id: "type-1", traits: { hostname: "edge-01" } }) }));
     // Asset types are one shared library: the picker reads it without an organization filter.
     expect(mocks.query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.objectContaining({ where: {} }));
@@ -1561,7 +1567,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("renders imported asset references as readable names rather than source JSON", async () => {
     mocks.get.mockImplementation(async (table: string) => table === "docs-assets"
-      ? { id: "asset-1", data: { asset_kind: "flexible-assets", name: "Directory", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { servers: { type: "Configurations", values: [{ id: 12, name: "Domain controller" }, { id: 13, name: "Backup server" }] } } } }
+      ? { id: "asset-1", data: { name: "Directory", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { servers: { type: "Configurations", values: [{ id: 12, name: "Domain controller" }, { id: 13, name: "Backup server" }] } } } }
       : { id: "type-1", data: { name: "Active Directory" } });
     renderApp("/org/org-1/assets/type-1/asset-1");
     // Linked traits resolve to the migrated records' stable ids and become links.
@@ -1571,9 +1577,9 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.queryByText(/"resource-url"|"values":/)).not.toBeInTheDocument();
   });
 
-  it("puts a reveal control on custom asset password fields, linked to their imported password", async () => {
+  it("puts a reveal control on asset password fields, linked to their imported password", async () => {
     mocks.get.mockImplementation(async (table: string) => table === "docs-assets"
-      ? { id: "asset-1", data: { asset_kind: "flexible-assets", name: "Office Wi-Fi", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { ssid: "Office", "pre-shared-key": "[REDACTED]" }, secret_fields: ["pre-shared-key"], secret_refs: { "pre-shared-key": "2002168" } } }
+      ? { id: "asset-1", data: { name: "Office Wi-Fi", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { ssid: "Office", "pre-shared-key": "[REDACTED]" }, secret_fields: ["pre-shared-key"], secret_refs: { "pre-shared-key": "2002168" } } }
       : { id: "type-1", data: { name: "Wireless", fields: [{ "name-key": "ssid", name: "SSID", kind: "Text" }, { "name-key": "pre-shared-key", name: "Pre-Shared Key", kind: "Password" }] } });
     mocks.query.mockImplementation(async (table: string) => table === "docs-passwords"
       ? { documents: [{ id: "pw-1", data: { name: "Pre-Shared Key", organization_id: "org-1", source_id: "2002168", resource_type: "flexible-asset-traits", has_password: true } }], total: 1 }
@@ -1586,7 +1592,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   });
 
   it("lists passwords IT Glue attached to a configuration with reveal controls", async () => {
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", organization_id: "org-1", source_system: "itglue", source_id: "7505674", name: "NAS" } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, organization_id: "org-1", source_system: "itglue", source_id: "7505674", name: "NAS" } });
     mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown> }) => table === "docs-passwords" && options.where?.resource_type === "configurations"
       ? { documents: [{ id: "pw-2", data: { name: "Root", username: "admin", organization_id: "org-1", resource_type: "configurations", resource_id: "7505674", has_password: true } }], total: 1 }
       : { documents: [], total: 0 });
@@ -1597,7 +1603,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("links a named search result in the parent organization without requiring internal IDs", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
-    mocks.get.mockResolvedValue({ id: "config-1", data: { asset_kind: "configurations", organization_id: "org-1", source_system: "bifrost", name: "Edge firewall" } });
+    mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, organization_id: "org-1", source_system: "bifrost", name: "Edge firewall" } });
     mocks.query.mockImplementation(async (table: string) => table === "docs-documents"
       ? { documents: [{ id: "doc-target", data: { organization_id: "org-1", source_id: "source-target", name: "Recovery runbook" } }], total: 1 }
       : { documents: [], total: 0 });
@@ -1608,7 +1614,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.change(screen.getByLabelText("Search query"), { target: { value: "Recovery" } });
     fireEvent.click(await screen.findByRole("button", { name: "Link Recovery runbook" }));
     await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith("docs-relationships", expect.objectContaining({
-      organization_id: "org-1", source_type: "configurations", source_destination_id: "config-1",
+      organization_id: "org-1", source_type: "flexible_assets", source_destination_id: "config-1",
       target_type: "documents", target_source_id: "source-target", target_destination_id: "doc-target",
     })));
     const searchCalls = mocks.query.mock.calls.filter(([, options]) => options.where?.name?.contains === "Recovery");

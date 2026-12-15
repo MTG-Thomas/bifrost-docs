@@ -153,7 +153,7 @@ async def test_flexible_asset_processing_redacts_password_kinds_and_ambiguous_ri
 
     # Assets point at the one shared row for their IT Glue type, not a per-organization copy.
     assert row["flexible_asset_type_id"] == shared_asset_type_id("type-9")
-    assert row["asset_kind"] == "flexible-assets"
+    assert "asset_kind" not in row
     assert row["secret_fields"] == ["admin-password", "unmapped-rich-value"]
     assert row["secret_ciphertext"] is None
     assert row["traits"]["admin-password"] == "[REDACTED]"
@@ -167,16 +167,14 @@ async def test_flexible_asset_processing_redacts_password_kinds_and_ambiguous_ri
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("resource_type", "asset_kind", "source"),
+    ("resource_type", "source"),
     [
         (
-            "configurations",
             "configurations",
             {"id": "configuration-1", "attributes": {"name": "Edge firewall"}},
         ),
         (
             "flexible_assets",
-            "flexible-assets",
             {
                 "id": "flexible-asset-1",
                 "attributes": {
@@ -189,7 +187,7 @@ async def test_flexible_asset_processing_redacts_password_kinds_and_ambiguous_ri
     ],
 )
 async def test_asset_migration_writes_the_shared_table_with_its_logical_kind(
-    monkeypatch, resource_type, asset_kind, source
+    monkeypatch, resource_type, source
 ) -> None:
     """Configurations and flexible assets share storage without sharing identity."""
     upserts: list[tuple[str, str, dict]] = []
@@ -221,9 +219,43 @@ async def test_asset_migration_writes_the_shared_table_with_its_logical_kind(
     assert result == "succeeded"
     row_id = stable_id("org-a", resource_type, source["id"])
     row = next(data for table, written_id, data in upserts if (table, written_id) == ("docs-assets", row_id))
-    assert row["asset_kind"] == asset_kind
+    assert "asset_kind" not in row
     if resource_type == "configurations":
         assert row["flexible_asset_type_id"]
+
+
+def test_configuration_projection_is_a_seeded_flexible_asset_without_legacy_columns() -> None:
+    row = migration._domain_row(
+        _spec("configurations"),
+        {"id": "configuration-1", "attributes": {"name": "Edge firewall", "hostname": "edge-01"}},
+        "org-a",
+        stable_id("org-a", "configurations", "configuration-1"),
+    )
+
+    assert row["flexible_asset_type_id"] == migration.assets.CONFIGURATION_TYPE_ID
+    assert row["traits"]["hostname"] == "edge-01"
+    assert "asset_kind" not in row and "hostname" not in row
+
+
+@pytest.mark.asyncio
+async def test_configuration_import_reports_a_deleted_seeded_type(monkeypatch) -> None:
+    updates = []
+
+    async def get(*_args, **_kwargs):
+        return None
+
+    async def update(*args):
+        updates.append(args)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "update", update)
+    result = await migration._process_resource(
+        object(), "run-1", "itglue-1", "org-a", _spec("configurations"),
+        {"id": "configuration-1", "attributes": {"name": "Edge firewall"}}, "bulk",
+    )
+
+    assert result == "failed"
+    assert "seeded configuration asset type was deleted" in updates[-1][2]["error_message"]
 
 
 @pytest.mark.asyncio
@@ -573,10 +605,10 @@ def test_configuration_dates_become_columns() -> None:
         "name": "Firewall", "restricted": True, "warranty-expires-at": "2027-01-04", "purchased-at": "2024-01-04", "installed-at": "",
     }}, "org-a", "cfg-1")
     assert row["restricted"] is True
-    assert row["asset_kind"] == "configurations"
-    assert row["warranty_expires_at"] == "2027-01-04"
-    assert row["purchased_at"] == "2024-01-04"
-    assert row["installed_at"] is None
+    assert "asset_kind" not in row
+    assert row["traits"]["warranty_expires_at"] == "2027-01-04"
+    assert row["traits"]["purchased_at"] == "2024-01-04"
+    assert row["traits"]["installed_at"] is None
 
 
 def test_flexible_asset_secret_refs_link_password_fields_to_embedded_password_ids() -> None:

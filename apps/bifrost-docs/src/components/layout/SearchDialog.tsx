@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { useDocsOrganizations } from "./useDocsOrganizations";
-import { catalogEntry, catalogQueryWhere } from "@/lib/catalog";
+import { catalogEntry } from "@/lib/catalog";
 
 const KINDS = [{ kind: "documents", label: "Documents" }, { kind: "passwords", label: "Passwords" }, { kind: "configurations", label: "Configurations" }, { kind: "locations", label: "Locations" }, { kind: "domains", label: "Domains" }, { kind: "ssl-certificates", label: "SSL certificates" }, { kind: "flexible-assets", label: "Assets" }] as const;
 type SearchKind = typeof KINDS[number]["kind"];
@@ -57,7 +57,7 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
             let offset = 0;
             while (found.size < 8) {
               const entry = catalogEntry(target.kind);
-              const response = await tables.query(entry.table, { where: { ...catalogQueryWhere(entry), ...(scope ? { organization_id: scope } : {}), [field]: { contains: query.trim() } }, limit: 50, offset, order_by: "name", order_dir: "asc" });
+              const response = await tables.query(entry.table, { where: { ...(scope ? { organization_id: scope } : {}), [field]: { contains: query.trim() } }, limit: 50, offset, order_by: "name", order_dir: "asc" });
               const rows = response.documents ?? [];
               for (const row of rows) {
                 const data = row.data ?? {};

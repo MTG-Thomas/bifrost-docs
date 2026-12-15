@@ -19,6 +19,7 @@ from typing import Any
 
 from bifrost import UserError, context, organizations, tables, users, workflow
 
+from modules import assets
 from modules.docs_access import (ALL_ASSETS, CORE_TYPES, DEFAULT_CUSTOMER_TYPES, DEFAULT_PRINCIPAL, GRANTS_TABLE, MODE_PRINCIPAL, allowed_types,
                                  caller_is_provider, grant_file_prefixes, require_docs_admin)
 from modules.migration_core import stable_id
@@ -34,6 +35,7 @@ def _field(item: Any, name: str) -> Any:
 
 async def _require_access_admin() -> None:
     await require_docs_admin("Managing Docs access")
+    await assets.require_ready()
     if not caller_is_provider():
         raise UserError("Only provider administrators manage Docs access")
 
@@ -116,7 +118,7 @@ async def _replace_grants(organization_id: str, principal_kind: str, principal_i
     keys = _clean_keys(type_keys)
     existing = [row for row in await _grant_rows(target) if _field(row.data, "principal_kind") == kind and str(_field(row.data, "principal_id")) == principal]
     keep = {str(_field(row.data, "type_key")) for row in existing
-            if _field(row.data, "itglue_path_prefix") == grant_file_prefixes(target, str(_field(row.data, "type_key")))["itglue_path_prefix"]}
+            if all(_field(row.data, k) == v for k, v in grant_file_prefixes(target, str(_field(row.data, "type_key"))).items())}
     for row in existing:
         if str(_field(row.data, "type_key")) not in keys:
             await tables.delete_document(GRANTS_TABLE, str(row.id), scope=target)
@@ -260,6 +262,7 @@ async def docs_reset_customer_access(remove_personal_grants: bool = False, dry_r
 
 @workflow(name="docs_seed_access_defaults", description="Apply the customer default to organizations that follow it, including ones added since. Runs daily.", category="Bifrost Docs")
 async def docs_seed_access_defaults(dry_run: bool = False) -> dict[str, Any]:
+    await assets.require_ready()
     if not caller_is_provider():
         raise UserError("Customer access is managed in the provider organization")
     default_types = await _default_types()

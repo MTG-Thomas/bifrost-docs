@@ -277,8 +277,6 @@ async def docs_manage_asset_type(
         row_id = journal.key("asset-type", action, _actor()[0], requested) if requested else str(uuid.uuid4())
     else:
         row_id = _type_id(type_id)
-        if row_id == assets.CONFIGURATION_TYPE_ID:
-            raise UserError("The built-in configuration type cannot be changed.")
         if request_id is not None:
             raise UserError("request_id is accepted only when creating or importing an asset type")
         if action == "delete" and values is not None:
@@ -390,7 +388,7 @@ async def docs_consolidate_asset_types(dry_run: bool = True, delete_copies: bool
     shared, remap = plan_type_consolidation(type_rows, provider)
     old_ids = set(remap)
 
-    asset_rows = [row for row in await _all(ASSETS_TABLE, assets.asset_where("flexible-assets"))
+    asset_rows = [row for row in await _all(ASSETS_TABLE, {})
                   if str(_data(row).get("flexible_asset_type_id") or "") in old_ids]
 
     grant_writes: dict[str, dict[str, Any]] = {}

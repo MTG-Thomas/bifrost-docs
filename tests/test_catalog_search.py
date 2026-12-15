@@ -19,7 +19,6 @@ def _docs_admin(monkeypatch, request):
 
 @pytest.mark.parametrize(('table_name', 'resource_type', 'route'), [
     ('docs-documents', 'document', 'documents'),
-    (assets.ASSETS_TABLE, 'configuration', 'configurations'),
     ('docs-locations', 'location', 'locations'),
     (assets.ASSETS_TABLE, 'flexible_asset', 'flexible-assets'),
     ('docs-passwords', 'password_metadata', 'passwords'),
@@ -31,13 +30,11 @@ def test_catalog_supplies_citable_destination_links_without_source_secrets(monke
         calls.append(options)
         row = SimpleNamespace(id='record-1', updated_at=None, data={
             'organization_id': 'customer-a', 'name': 'Example record',
-            **({'asset_kind': 'configurations'} if resource_type == 'configuration' else
-               {'asset_kind': 'flexible-assets', 'flexible_asset_type_id': 'type-1'} if resource_type == 'flexible_asset' else {}),
+            **({'flexible_asset_type_id': 'type-1'} if resource_type == 'flexible_asset' else {}),
             'source_url': 'https://source.invalid/never-use-as-destination',
             'password': 'source-secret-must-not-be-returned',
         })
-        requested_kind = options.get('where', {}).get('asset_kind')
-        return SimpleNamespace(documents=[row] if table == table_name and (not requested_kind or row.data.get('asset_kind') == requested_kind) else [])
+        return SimpleNamespace(documents=[row] if table == table_name else [])
 
     monkeypatch.setattr(catalog, 'context', SimpleNamespace(
         org_id='customer-a', is_platform_admin=False,

@@ -1,10 +1,11 @@
-import { catalogQueryWhere, enabledRecordWhere, isBuiltInAssetType } from "./catalog";
+import { enabledRecordWhere } from "./catalog";
 import { loadTableCountsSnapshot, queryAllPages, type PageQueryOptions, type TableCountOptions, type TableCountTarget, type TableDocument, type TableQuery, type TableCountsSnapshot } from "./table-query";
 
 export type GlobalAssetTypeGroup = {
   /** A stable route representative. Imported copies use the first visible destination row. */
   id: string;
   name: string;
+  icon?: string;
   typeIds: string[];
   fields: unknown;
 };
@@ -34,6 +35,7 @@ export function groupGlobalAssetTypes(rows: TableDocument[]): GlobalAssetTypeGro
     grouped.set(key, {
       id: row.id,
       name: text(data.name) || row.id,
+      ...(text(data.icon) ? { icon: text(data.icon) } : {}),
       typeIds: [row.id],
       fields: data.fields,
     });
@@ -56,7 +58,7 @@ export async function loadGlobalAssetTypeGroups(
     },
     options,
   );
-  return rows === null ? null : groupGlobalAssetTypes(rows.filter((row) => !isBuiltInAssetType(row.data)));
+  return rows === null ? null : groupGlobalAssetTypes(rows);
 }
 
 /** Keep an organization route pinned to its own copied type; global routes aggregate a source group. */
@@ -73,13 +75,13 @@ export function globalAssetTypeGroup(groups: GlobalAssetTypeGroup[], routeTypeId
 
 /**
  * The one counting rule for custom assets per type, shared by the sidebar, the asset-type
- * cards and the global overview. Like passwords, configurations and the catalog lists,
+ * cards and the global overview. Like passwords and the catalog lists,
  * it counts enabled records only (disabled records are hidden from lists by default).
  */
 export function assetTypeCountQuery(groups: Array<Pick<GlobalAssetTypeGroup, "id" | "typeIds">>, organizationId: string): { targets: TableCountTarget[]; sharedWhere: Record<string, unknown> } {
   return {
     targets: groups.map((group) => ({ key: group.id, table: "docs-assets", where: { flexible_asset_type_id: { in: group.typeIds } } })),
-    sharedWhere: { ...enabledRecordWhere(), ...catalogQueryWhere({ kind: "flexible-assets" }), ...(organizationId ? { organization_id: organizationId } : {}) },
+    sharedWhere: { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
   };
 }
 

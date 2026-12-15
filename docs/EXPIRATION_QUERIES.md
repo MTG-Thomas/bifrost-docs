@@ -1,15 +1,14 @@
 # Querying expirations
 
-Bifrost Docs does not send expiration alerts itself. Every date worth alerting on
-is a plain table column, so any workflow can query it on a schedule and alert
-however it likes (Halo ticket, Teams, email).
+Bifrost Docs does not send expiration alerts itself. A scheduled workflow can check
+domain and certificate columns and read asset dates from each record’s traits.
 
 | What | Table | Column |
 |---|---|---|
 | Domain renewal | `docs-domains` | `expires_on` |
 | SSL certificate | `docs-ssl-certificates` | `valid_until` |
-| Configuration warranty | `docs-assets` (asset_kind = configurations) | `warranty_expires_at` (also `purchased_at`, `installed_at`) |
-| Custom asset date fields | `docs-assets` (asset_kind = flexible-assets) | `traits.<field key>` (field definitions in `docs-flexible-asset-types.fields`) |
+| Configuration warranty | `docs-assets` | `traits.warranty_expires_at` (also `traits.purchased_at`, `traits.installed_at`) |
+| Other asset date fields | `docs-assets` | `traits.<field key>` (field definitions in `docs-flexible-asset-types.fields`) |
 
 ## Live results (preferred)
 
@@ -47,12 +46,23 @@ async def docs_expiring_soon(days: int = 30) -> list[dict]:
     due = []
     for table, column in (("docs-domains", "expires_on"), ("docs-ssl-certificates", "valid_until"),
                           ("docs-assets", "warranty_expires_at")):
-        where = {column: {"gte": today, "lte": horizon}, "archived": {"ne": True}}
+        where = {"archived": {"ne": True}}
         if table == "docs-assets":
-            where.update(asset_kind="configurations", is_enabled={"ne": False})
-        page = await tables.query(table, where=where, limit=1000)
-        due += [{"table": table, "id": row.id, "organization_id": row.data.get("organization_id"),
-                 "name": row.data.get("name"), "expires": row.data.get(column)} for row in page.documents]
+            where.update(flexible_asset_type_id="07c81ea7-d387-5ea2-a7e8-11e74fe59ad9", is_enabled={"ne": False})
+        else:
+            where[column] = {"gte": today, "lte": horizon}
+        cursor = ""
+        while True:
+            page = await tables.query(table, where=where, limit=500, after_document_id=cursor, skip_count=True)
+            for row in page.documents:
+                values = (row.data.get("traits") or {}) if table == "docs-assets" else row.data
+                expires = str(values.get(column) or "")[:10]
+                if today <= expires <= horizon:
+                    due.append({"table": table, "id": row.id, "organization_id": row.data.get("organization_id"),
+                                "name": row.data.get("name"), "expires": expires})
+            if len(page.documents) < 500:
+                break
+            cursor = str(page.documents[-1].id)
     return due
 ```
 

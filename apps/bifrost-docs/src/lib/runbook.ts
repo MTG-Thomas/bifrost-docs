@@ -8,16 +8,15 @@
  */
 import { queryAllPages, type TableDocument, type TableQuery } from "./table-query";
 
-export type RunbookKind = "documents" | "configurations" | "locations" | "passwords" | "domains" | "ssl_certificates" | "flexible_assets";
+export type RunbookKind = "documents" | "locations" | "passwords" | "domains" | "ssl_certificates" | "flexible_assets";
 
 export const RUNBOOK_KINDS: Array<{ kind: RunbookKind; label: string; description: string }> = [
   { kind: "documents", label: "Documents", description: "Full document bodies with images, grouped by folder; each starts on a new page." },
-  { kind: "configurations", label: "Configurations", description: "Devices with type, status, network, and warranty details." },
   { kind: "locations", label: "Locations", description: "Addresses and phone numbers." },
   { kind: "passwords", label: "Passwords (metadata only)", description: "Names, usernames, and URLs. Password values are never included." },
   { kind: "domains", label: "Domains", description: "Registrars and expiry dates." },
   { kind: "ssl_certificates", label: "SSL certificates", description: "Hosts, issuers, and validity (no certificate data)." },
-  { kind: "flexible_assets", label: "Custom assets", description: "Custom asset records grouped by type." },
+  { kind: "flexible_assets", label: "Assets", description: "Configuration and other asset records grouped by type." },
 ];
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
@@ -45,7 +44,7 @@ export async function loadRunbookChoices(query: TableQuery, organizations: Array
   const assetTypes: Array<{ key: string; label: string }> = [];
   // Asset types are shared by every organization: load the library once.
   const typeRows = await queryAllPages(query, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" }).catch(() => []);
-  const customTypeRows = (typeRows ?? []).filter((row) => !text(data(row).builtin_kind));
+  const customTypeRows = typeRows ?? [];
   await Promise.all(organizations.map(async (organization) => {
     const prefix = organizations.length > 1 ? `${organization.name} · ` : "";
     const folderRows = await queryAllPages(query, "docs-document-folders", { where: { organization_id: organization.id }, order_by: "name", order_dir: "asc" }).catch(() => []);

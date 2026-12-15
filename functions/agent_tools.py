@@ -48,6 +48,14 @@ def _field(item: Any, name: str) -> Any:
     return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
 
 
+def _asset_value(kind: str, data: dict[str, Any], field: str) -> Any:
+    if kind == "configurations":
+        traits = data.get("traits")
+        if isinstance(traits, dict) and field in assets.CONFIGURATION_FIELDS:
+            return traits.get(field)
+    return data.get(field)
+
+
 async def _require_provider_staff() -> None:
     if not docs_access.caller_is_provider(context):
         raise UserError("The Docs Staff Agent is available to provider staff only")
@@ -96,7 +104,11 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
     limit = max(1, min(int(limit or 100), _MAX_FIND))
     offset = max(0, int(offset or 0))
     staff_types, staff_orgs = await docs_access.staff_scope()
-    if kind != "flexible-assets" and not docs_access.type_allowed(staff_types, kind):
+    if kind == "configurations" and not docs_access.type_allowed(
+        staff_types, "flexible-assets", assets.CONFIGURATION_TYPE_ID
+    ):
+        raise UserError("Your access does not include this kind of record")
+    if kind not in assets.KINDS and not docs_access.type_allowed(staff_types, kind):
         raise UserError("Your access does not include this kind of record")
     where: dict[str, Any] = {}
     target = str(organization_id or "").strip()
@@ -121,7 +133,9 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
         org_id = str(data.get("organization_id") or "")
         if staff_orgs is not None and org_id not in staff_orgs:
             continue
-        if kind == "flexible-assets" and not docs_access.type_allowed(staff_types, kind, str(data.get("flexible_asset_type_id") or "")):
+        if kind in assets.KINDS and not docs_access.type_allowed(
+            staff_types, "flexible-assets", str(data.get("flexible_asset_type_id") or "")
+        ):
             continue
         if not assets.matches_kind(kind, data):
             continue
@@ -131,7 +145,7 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
                 "archived": bool(data.get("archived")), "restricted": bool(data.get("restricted")), "source_system": data.get("source_system"),
                 "source_updated_at": data.get("source_updated_at"), "updated_at": str(getattr(row, "updated_at", "") or "") or None,
                 "url": _url(kind, org_id, str(row.id))}
-        item.update({("website" if field == "url" else field): data.get(field) for field in summary_fields})
+        item.update({("website" if field == "url" else field): _asset_value(kind, data, field) for field in summary_fields})
         if kind == "documents":
             text = _plain(str(data.get("content") or ""))
             item.update(excerpt=text[:240], content_chars=len(text))
@@ -150,6 +164,8 @@ async def docs_agent_get_record(kind: str, record_id: str) -> dict[str, Any]:
         await assets.require_ready()
     row_id, data, org_id = await _authorized_record(kind, record_id, write=False)
     record = {key: value for key, value in data.items() if key not in _HIDDEN}
+    if kind == "configurations" and isinstance(data.get("traits"), dict):
+        record.update({key: data["traits"].get(key) for key in assets.CONFIGURATION_FIELDS if key in data["traits"]})
     if kind == "documents":
         content = str(record.get("content") or "")
         record["content"] = content[:_MAX_CONTENT]

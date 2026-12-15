@@ -85,14 +85,13 @@ export function DocsUpgradeGate({ children }: { children: ReactNode }) {
     });
   }
 
-  if (!loading && !error && status.state === "complete") return <>{children}</>;
+  if (loading) return <div role="status" className="route-state"><Loader2 className="spin" />Loading Docs…</div>;
+  if (!error && status.state === "complete") return <>{children}</>;
 
   const waiting = !status.can_run;
   const failed = status.state === "failed";
-  const title = loading ? "Preparing Bifrost Docs" : status.state === "running" ? "Upgrading configurations and custom assets" : failed ? "Bifrost Docs upgrade needs attention" : "Bifrost Docs upgrade required";
-  const detail = loading
-    ? "Checking the documentation data model before opening the application."
-    : waiting
+  const title = status.state === "running" ? "Upgrading configurations and custom assets" : failed ? "Bifrost Docs upgrade needs attention" : "Bifrost Docs upgrade required";
+  const detail = waiting
       ? "A provider administrator needs to finish the upgrade. Docs will open automatically when it’s ready."
       : status.state === "running"
         ? "You can refresh this page while configurations and custom assets are upgraded."
@@ -108,15 +107,15 @@ export function DocsUpgradeGate({ children }: { children: ReactNode }) {
         </span>
         <div className="min-w-0"><h1 className="text-xl font-semibold tracking-tight">{title}</h1><p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p></div>
       </div>
-      {!loading && status.state === "running" && <div className="mt-6" aria-live="polite">
+      {status.state === "running" && <div className="mt-6" aria-live="polite">
         <div className="mb-2 flex justify-between gap-3 text-sm"><span className="font-medium">{status.phase || "Upgrading"}</span><span className="text-muted-foreground">{progressLabel(status)}</span></div>
         <div role="progressbar" aria-label={status.phase || "Upgrading"} aria-valuenow={status.total ? Math.round(100 * status.processed / status.total) : undefined} className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${status.total ? Math.min(100, Math.round((status.processed / status.total) * 100)) : 12}%` }} /></div>
       </div>}
       {error && <div className="mt-5"><BfAlert tone="danger" title="Upgrade status is unavailable">{error}</BfAlert></div>}
       <div className="mt-6 flex flex-wrap justify-end gap-2">
         {(error || failed) && <BfButton variant="secondary" onClick={() => void refresh()} icon={<RefreshCw size={15} />}>Check again</BfButton>}
-        {!loading && !waiting && status.state !== "running" && <BfButton disabled={runWorkflow.loading} onClick={run} icon={runWorkflow.loading ? <Loader2 className="spin" size={15} /> : <Wrench size={15} />}>{failed ? "Retry upgrade" : "Upgrade now"}</BfButton>}
-        {!loading && waiting && <span className="inline-flex items-center gap-2 px-2 py-2 text-sm text-muted-foreground"><Loader2 className="spin" size={15} />Waiting for the upgrade</span>}
+        {!waiting && status.state !== "running" && <BfButton disabled={runWorkflow.loading} onClick={run} icon={runWorkflow.loading ? <Loader2 className="spin" size={15} /> : <Wrench size={15} />}>{failed ? "Retry upgrade" : "Upgrade now"}</BfButton>}
+        {waiting && <span className="inline-flex items-center gap-2 px-2 py-2 text-sm text-muted-foreground"><Loader2 className="spin" size={15} />Waiting for the upgrade</span>}
       </div>
     </section>
   </div>;

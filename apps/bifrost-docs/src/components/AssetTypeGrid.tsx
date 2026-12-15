@@ -1,6 +1,7 @@
+import { AssetIcon } from "@/components/AssetIcon";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Layers } from "lucide-react";
+
 import { tables } from "@/lib/data";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
@@ -11,7 +12,7 @@ import { type TableQuery } from "@/lib/table-query";
 import { loadAssetTypeCounts, loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
 import { useTableInvalidations, useTableInvalidation } from "@/lib/table-realtime";
 
-export type AssetTypeSummary = { id: string; name: string; fields: number; assets: number };
+export type AssetTypeSummary = { id: string; name: string; icon?: string; fields: number; assets: number };
 
 function fieldCount(fields: unknown): number {
   return Array.isArray(fields) ? fields.length : 0;
@@ -50,7 +51,7 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
         if (!active || documents === null) return;
         const rows = documents.map((group) => ({
           id: group.id,
-          name: group.name,
+          name: group.name, icon: group.icon,
           fields: fieldCount(group.fields),
           typeIds: group.typeIds,
         }));
@@ -82,7 +83,7 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
 
   if (error) return <BfAlert tone="danger" title="Asset types could not load">{error}<BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>;
   if (types.length === 0) {
-    return <p className="text-sm text-muted-foreground">No flexible asset types were imported for this scope.</p>;
+    return <p className="text-sm text-muted-foreground">No asset types were imported for this scope.</p>;
   }
 
   return (
@@ -96,7 +97,7 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
         >
           <Card className={`transition-colors hover:border-[var(--bf-primary)]${type.assets ? "" : " opacity-70"}`}>
             <CardHeader className="flex flex-row items-center gap-3 space-y-0 pb-2">
-              <Layers className="h-5 w-5 text-[var(--bf-primary)]" aria-hidden="true" />
+              <AssetIcon name={type.icon} className="h-5 w-5 text-[var(--bf-primary)]" aria-hidden="true" />
               <CardTitle className="text-base">{type.name}</CardTitle>
             </CardHeader>
             <CardContent>

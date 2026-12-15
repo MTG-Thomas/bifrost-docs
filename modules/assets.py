@@ -1,4 +1,4 @@
-"""Physical asset storage. Logical kinds remain stable for grants, links and history."""
+"""Shared asset storage and the legacy configuration import adapter."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -13,23 +13,43 @@ UPGRADES_TABLE = "docs-upgrades"
 UPGRADE_ID = "eb98c6a0-ab7e-42a0-ab7c-d6a276a7d967"
 
 
+CONFIGURATION_FIELDS = (
+    "configuration_type_name", "configuration_status_name", "hostname", "primary_ip", "ip_address",
+    "mac_address", "manufacturer_name", "model_name", "serial_number", "asset_tag", "purchased_at",
+    "installed_at", "warranty_expires_at", "notes", "interfaces",
+)
+
+
+def file_segment(type_id: str) -> str:
+    """Keep existing managed files and their grant prefixes valid."""
+    return "configurations" if type_id == CONFIGURATION_TYPE_ID else "flexible_assets"
+
+
 def asset_where(kind: str) -> dict:
-    return {"asset_kind": kind} if kind in KINDS else {}
+    return {"flexible_asset_type_id": CONFIGURATION_TYPE_ID} if kind == "configurations" else {}
 
 
 def matches_kind(kind: str, data: Mapping) -> bool:
-    return kind not in KINDS or data.get("asset_kind") == kind
+    return kind != "configurations" or data.get("flexible_asset_type_id") == CONFIGURATION_TYPE_ID
 
 
 def asset_fields(kind: str, data: dict) -> dict:
-    if kind not in KINDS:
+    """Translate a legacy API/source payload once, at the boundary."""
+    if kind != "configurations":
         return data
-    row = {**data, "asset_kind": kind}
-    if kind == "configurations":
-        row["flexible_asset_type_id"] = CONFIGURATION_TYPE_ID
-        row.setdefault("restricted", False)
-    elif row.get("flexible_asset_type_id") == CONFIGURATION_TYPE_ID:
-        raise UserError("The configuration type is reserved for configurations.")
+    row = dict(data)
+    if row.get("flexible_asset_type_id", CONFIGURATION_TYPE_ID) != CONFIGURATION_TYPE_ID:
+        raise UserError("Conflicting asset type on configuration.")
+    if "traits" in row and not isinstance(row["traits"], dict):
+        raise UserError("Invalid configuration traits.")
+    traits = dict(row.get("traits", {}))
+    for key in CONFIGURATION_FIELDS:
+        if key in row:
+            if key in traits and traits[key] != row[key]:
+                raise UserError(f"Conflicting configuration field {key}.")
+            traits[key] = row.pop(key)
+    row.update(flexible_asset_type_id=CONFIGURATION_TYPE_ID, traits=traits)
+    row.setdefault("restricted", False)
     return row
 
 

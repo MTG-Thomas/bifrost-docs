@@ -52,7 +52,7 @@ def env(monkeypatch, revision_store):
         ("docs-passwords", "pw-2"): {"organization_id": "org-b", "name": "Office 365 Global Admin", "restricted": False, "archived": False, "secret_ciphertext": "SECRET2"},
         ("docs-passwords", "pw-3"): {"organization_id": "org-b", "name": "365 break glass", "restricted": True, "archived": False},
         ("docs-passwords", "pw-old"): {"organization_id": "org-a", "name": "Old 365", "restricted": False, "archived": True},
-        (assets.ASSETS_TABLE, "cfg-1"): {"organization_id": "org-a", "name": "Legacy server", "hostname": "srv-01", "archived": False, "asset_kind": "configurations"},
+        (assets.ASSETS_TABLE, "cfg-1"): {"organization_id": "org-a", "name": "Legacy server", "traits": {"hostname": "srv-01"}, "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID, "archived": False},
     }
     store = Store(rows)
     for module in (agent_tools, revision_workflows):
@@ -121,7 +121,7 @@ def test_customers_and_readers_are_refused(env, monkeypatch, docs_roles) -> None
 
 def test_staff_limits_narrow_what_the_agent_sees(env, monkeypatch) -> None:
     async def limited():
-        return {"configurations"}, {"org-a"}
+        return {assets.CONFIGURATION_TYPE_ID}, {"org-a"}
     monkeypatch.setattr(docs_access, "staff_scope", limited)
     with pytest.raises(docs_access.UserError, match="kind of record"):
         asyncio.run(agent_tools.docs_agent_find_records("passwords"))

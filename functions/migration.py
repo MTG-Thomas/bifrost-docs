@@ -1928,6 +1928,7 @@ async def _transfer_file(
     *,
     file_kind: str,
     restricted: bool = False,
+    flexible_asset_type_id: str | None = None,
 ) -> None:
     item_id = resource_id(item)
     if item.get("_source_missing") is True:
@@ -1951,9 +1952,9 @@ async def _transfer_file(
     ) if restricted else (
         "docs-content" if file_kind == "document_image" else "docs-attachments"
     )
-    path = _attachment_storage_path(
-        target_org_id, parent_type, parent_destination_id, destination_id, file_name, item
-    )
+    storage_parent_type = (assets.file_segment(str(flexible_asset_type_id or ""))
+                           if parent_type == "flexible_assets" else parent_type)
+    path = _attachment_storage_path(target_org_id, storage_parent_type, parent_destination_id, destination_id, file_name, item)
     prior = await tables.get(ATTACHMENTS_TABLE, destination_id)
     prior_data = _data(prior)
     source_updated_at = attr(attrs, "updated_at")
@@ -2023,6 +2024,7 @@ async def _transfer_file(
             "source_id": item_id,
             "parent_type": parent_type,
             "parent_id": parent_destination_id,
+            **({"flexible_asset_type_id": flexible_asset_type_id} if parent_type == "flexible_assets" else {}),
             "file_kind": file_kind,
             "restricted": restricted,
             "file_name": file_name,
@@ -2198,9 +2200,9 @@ async def _store_related_items(
                 "organization_id": target_org_id,
                 "source_system": "itglue",
                 "source_id": item_id,
-                "source_type": source_type,
+                "source_type": "flexible_assets" if source_type == "configurations" else source_type,
                 "source_destination_id": source_destination_id,
-                "target_type": stored_target_type,
+                "target_type": "flexible_assets" if stored_target_type == "configurations" else stored_target_type,
                 "target_source_id": target_source_id,
                 "target_destination_id": await _resolve_related_target_destination(
                     target_org_id,
@@ -2286,34 +2288,35 @@ async def _sync_resource_children(
     # redaction contract, so never transfer them or remove historical copies
     # as a side effect of this metadata-only reconciliation.
     attachments = [] if spec.name == "passwords" else _included_of_type(included, "attachments")
+    parent_type = "flexible_assets" if spec.name in {"configurations", "flexible_assets"} else spec.name
+    type_id = None
+    if parent_type == "flexible_assets":
+        parent = await tables.get(assets.ASSETS_TABLE, destination_id)
+        type_id = str(_data(parent).get("flexible_asset_type_id") or "")
     failures: list[tuple[str, ITGlueError]] = []
     for attachment in attachments:
         try:
-            await _transfer_file(
-                client, target_org_id, spec.name, destination_id, attachment,
-                file_kind="attachment", restricted=restricted,
-            )
+            await _transfer_file(client, target_org_id, parent_type, destination_id, attachment,
+                                 file_kind="attachment", restricted=restricted, flexible_asset_type_id=type_id)
         except ITGlueError as exc:
             failures.append((resource_id(attachment), exc))
     for image in images:
         try:
-            await _transfer_file(
-                client, target_org_id, spec.name, destination_id, image,
-                file_kind="document_image", restricted=restricted,
-            )
+            await _transfer_file(client, target_org_id, parent_type, destination_id, image,
+                                 file_kind="document_image", restricted=restricted, flexible_asset_type_id=type_id)
         except ITGlueError as exc:
             failures.append((resource_id(image), exc))
     related_items = _included_of_type(included, "related_items")
     await _store_related_items(
         target_org_id,
-        spec.name,
+        parent_type,
         destination_id,
         related_items,
         source_org_id,
     )
     if spec.name != "passwords":
         await _prune_owned_children(
-            target_org_id, spec.name, destination_id, ATTACHMENTS_TABLE,
+            target_org_id, parent_type, destination_id, ATTACHMENTS_TABLE,
             {resource_id(item) for item in [*attachments, *images]},
         )
     await _prune_owned_children(
@@ -2535,6 +2538,12 @@ async def _process_resource(
         },
     )
     try:
+        if spec.name == "configurations":
+            configuration_type = await tables.get("docs-flexible-asset-types", assets.CONFIGURATION_TYPE_ID)
+            if configuration_type is None:
+                raise UserError(
+                    "The seeded configuration asset type was deleted. Restore or recreate it before importing configurations."
+                )
         if child_only_sync:
             assert prehydrated is not None
             hydrated, included, images = prehydrated

@@ -126,8 +126,8 @@ def test_registers_native_attachments_for_supported_non_document_parents(
     attachment_id = "123e4567-e89b-12d3-a456-426614174000"
     path = f"customer-a/bifrost/{parent_type}/{parent_id}/{attachment_id}/guide.pdf"
     tables.rows[(parent_table, parent_id)] = {"organization_id": "customer-a", "restricted": False,
-                                              **({"asset_kind": "configurations"} if parent_type == "configurations" else
-                                                 {"asset_kind": "flexible-assets"} if parent_type == "flexible_assets" else {})}
+                                              **({"flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID} if parent_type == "configurations" else
+                                                 {"flexible_asset_type_id": "type-1"} if parent_type == "flexible_assets" else {})}
     _set_context(monkeypatch, org_id="customer-a")
     monkeypatch.setattr(attachments, "tables", tables)
     monkeypatch.setattr(attachments, "files", _Files({(path, "docs-attachments", "customer-a"): {"exists": True, "size": 42}}))
@@ -144,13 +144,15 @@ def test_registers_native_attachments_for_supported_non_document_parents(
     )
 
     assert result["attachment_id"] == attachment_id
-    assert tables.inserts[0][1]["parent_type"] == parent_type
+    assert tables.inserts[0][1]["parent_type"] == ("flexible_assets" if parent_type == "configurations" else parent_type)
+    if parent_type in {"configurations", "flexible_assets"}:
+        assert tables.inserts[0][1]["flexible_asset_type_id"] == tables.rows[(parent_table, parent_id)]["flexible_asset_type_id"]
     assert tables.inserts[0][1]["parent_id"] == parent_id
 
 
 def test_register_rejects_a_non_document_parent_path_for_another_parent_type(monkeypatch) -> None:
     tables = _Tables()
-    tables.rows[(assets.ASSETS_TABLE, "configuration-1")] = {"organization_id": "customer-a", "restricted": False, "asset_kind": "configurations"}
+    tables.rows[(assets.ASSETS_TABLE, "configuration-1")] = {"organization_id": "customer-a", "restricted": False, "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID}
     _set_context(monkeypatch, org_id="customer-a")
     monkeypatch.setattr(attachments, "tables", tables)
     monkeypatch.setattr(attachments, "files", _Files({}))

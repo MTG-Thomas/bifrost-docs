@@ -59,11 +59,11 @@ Granted types: the record types granted in Settings → Customer access. Passwor
 | Action | Customer Reader | Customer Editor | Customer Administrator | Provider Reader | Provider Editor | Provider Administrator |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Read the audit trail | — | — | ✓ | — | — | ✓ |
-| Manage custom asset types | — | — | — | — | — | ✓ |
+| Manage asset types | — | — | — | — | — | ✓ |
 | Run site checks for every record | — | — | Own organization | — | — | ✓ |
 | Grant customer record-type access | — | — | — | — | — | ✓ |
 | Limit staff to record types or organizations | — | — | — | — | — | ✓ |
-| Change settings and configuration types | — | — | — | — | — | ✓ |
+| Change settings and navigation | — | — | — | — | — | ✓ |
 | Publish dashboard tiles | — | — | — | — | — | ✓ |
 | Run the IT Glue migration and OTP-seed import | — | — | — | — | — | ✓ |
 
@@ -72,6 +72,6 @@ Granted types: the record types granted in Settings → Customer access. Passwor
 - Customer users act only in their own organization and only on the record types granted to them in Settings → Customer access. Passwords need the Passwords grant.
 - Provider users work across every organization and record type, unless an Administrator limits them in Settings → Staff access. Administrators are never limited.
 - Restricted records, and their files, are visible only to Administrators; the same goes for editing or publishing them.
-- Customer Administrators see only Exports, Runbooks and their organization's audit trail on the Administration page. Settings, access, taxonomy, custom asset types and migration are provider-only.
+- Customer Administrators see only Exports, Runbooks and their organization's audit trail on the Administration page. Settings, access, navigation, asset types and migration are provider-only.
 - Platform administrators can do everything.
 - Reveals, edits, restores, password changes, exports and access changes are recorded in the audit trail. Password history never shows old values.

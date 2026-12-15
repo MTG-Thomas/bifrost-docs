@@ -1,3 +1,4 @@
+import { AssetIconPicker } from "@/components/AssetIcon";
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
@@ -204,7 +205,7 @@ export function AssetTypeEditor({ initial, onSave, onCancel, saving = false, sou
   return <div className="grid gap-4">
     {sourceMapped && <BfAlert tone="warning" title="Mapped type">IT Glue may overwrite source-schema edits when the source changes.</BfAlert>}
     {error && <BfAlert tone="danger" title="Could not save asset type">{error}</BfAlert>}
-    <div className="grid gap-3 sm:grid-cols-2"><BfTextField label="Type name" value={values.name} onChange={(event) => update({ name: event.target.value })} /><BfTextField label="Icon" hint="Optional icon name." value={values.icon} onChange={(event) => update({ icon: event.target.value })} /></div>
+    <div className="grid items-start gap-3 sm:grid-cols-2"><BfTextField label="Type name" value={values.name} onChange={(event) => update({ name: event.target.value })} /><AssetIconPicker value={values.icon} onChange={icon => update({ icon })} /></div>
     <BfCheckbox checked={values.active} onChange={(active) => update({ active })}>Active and available for new assets</BfCheckbox>
     <section className="grid gap-3" aria-label="Asset type fields"><div className="flex items-center justify-between gap-3"><h3 className="text-sm font-semibold">Fields</h3><BfButton variant="secondary" type="button" icon={<Plus size={15} />} onClick={() => update({ fields: [...values.fields, emptyField(values.fields.length)] })}>Add field</BfButton></div>
       {values.fields.length === 0 && <p className="text-sm text-muted-foreground">Add fields to define the asset schema.</p>}

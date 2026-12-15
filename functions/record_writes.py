@@ -64,6 +64,11 @@ def _interfaces(value: Any) -> list:
 
 
 async def _clean(kind: str, org: str, existing: dict, values: dict, *, restore: bool = False) -> dict:
+    if kind == "configurations":
+        changes = _clean_configuration(existing, values, restore=restore)
+        if not existing:
+            changes["flexible_asset_type_id"] = assets.CONFIGURATION_TYPE_ID
+        return await validate_asset(org, existing, changes, restore=restore, validated_interfaces=True)
     if not isinstance(values, dict) or not values or set(values) - set(revisions.tracked(kind)[1]):
         raise UserError("Missing values or fields that cannot be edited")
     changes = dict(values)
@@ -71,22 +76,48 @@ async def _clean(kind: str, org: str, existing: dict, values: dict, *, restore: 
         changes["name"] = _text(changes.get("name"), "name", 1000)
     if "is_enabled" in changes and not isinstance(changes["is_enabled"], bool):
         raise UserError("is_enabled must be true or false")
-    if kind == "flexible-assets":
-        return await validate_asset(org, existing, changes, restore=restore)
-    for field, value in changes.items():
-        if field == "is_enabled" or value is None:
-            continue
-        if field in DATES:
-            changes[field] = _date(value, field)
+    return await validate_asset(org, existing, changes, restore=restore)
+
+
+def _clean_configuration(existing: dict, values: dict, *, restore: bool) -> dict:
+    """Accept the legacy configuration payload while persisting only traits."""
+    if "restricted" in values:
+        raise UserError("Missing values or fields that cannot be edited")
+    changes = assets.asset_fields("configurations", values)
+    if not changes or set(changes) - {"name", "traits", "is_enabled", "flexible_asset_type_id", "restricted"}:
+        raise UserError("Missing values or fields that cannot be edited")
+    if "name" in changes:
+        changes["name"] = _text(changes["name"], "name", 1000)
+    elif not existing:
+        changes["name"] = _text(None, "name", 1000)
+    if "is_enabled" in changes and not isinstance(changes["is_enabled"], bool):
+        raise UserError("is_enabled must be true or false")
+    incoming = changes.pop("traits", {})
+    if not isinstance(incoming, dict):
+        raise UserError("Invalid configuration traits")
+    traits = {}
+    for field, value in incoming.items():
+        if field not in assets.CONFIGURATION_FIELDS:
+            raise UserError("Missing values or fields that cannot be edited")
+        if value is None:
+            traits[field] = None
+        elif field in DATES:
+            traits[field] = _date(value, field)
         elif field == "interfaces":
-            changes[field] = _interfaces(value)
-        elif not isinstance(value, str) or len(value) > 100_000:
-            raise UserError(f"Invalid text for {field}")
+            traits[field] = _interfaces(value)
         elif field == "primary_ip":
             try:
-                changes[field] = str(ip_address(value.strip()))
+                traits[field] = str(ip_address(str(value).strip()))
             except ValueError:
                 raise UserError("Invalid primary IP address") from None
+        elif not isinstance(value, str) or len(value) > 100_000:
+            raise UserError(f"Invalid text for {field}")
+        else:
+            traits[field] = value
+    if incoming or restore:
+        changes["traits"] = traits
+    changes.pop("flexible_asset_type_id", None)
+    changes.pop("restricted", None)
     return changes
 
 
@@ -110,7 +141,10 @@ async def _write(kind: str, org: str, record_id: str, values: dict, *, action: s
         elif not identity:
             raise UserError("Record not found")
         else:
-            await docs_access.require_type(org, kind, values.get("flexible_asset_type_id"))
+            await docs_access.require_type(
+                org, kind,
+                assets.CONFIGURATION_TYPE_ID if kind == "configurations" else values.get("flexible_asset_type_id"),
+            )
         requested = values
         if action == "restore":
             requested = {key: val for key, val in values.items() if val != before.get(key)}
@@ -165,9 +199,8 @@ async def _lookup(source: str, ids: list[str]) -> dict:
                                   limit=500, after_document_id=cursor, skip_count=True)
         for row in rows.documents:
             data = row.data if isinstance(row.data, dict) else {}
-            kind = str(data.get("asset_kind") or "")
-            if kind in KINDS:
-                matches[str(data.get("source_id") or "")].append((kind, str(row.id), data))
+            kind = "flexible-assets"
+            matches[str(data.get("source_id") or "")].append((kind, str(row.id), data))
         if len(rows.documents) < 500:
             break
         cursor = str(rows.documents[-1].id)
@@ -195,6 +228,8 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
         previous_kind, _, before = rows[0] if rows else (kind, rid, {})
         if before:
             await authorize(previous_kind, before)
+        if kind == "configurations" and before and assets.matches_kind(kind, before):
+            previous_kind = kind  # legacy input for the same type
         conversion = previous_kind != kind
         retype = (kind == "flexible-assets" and "flexible_asset_type_id" in values
                   and values["flexible_asset_type_id"] != before.get("flexible_asset_type_id"))
@@ -215,7 +250,7 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
             patch = {}
         changed = revisions.changed_fields(kind, before, {**before, **patch})
         if conversion:
-            changed.append("Record kind")
+            changed.append("Asset type")
         if before and before["organization_id"] != org:
             changed.append("Organization")
         return previous_kind, before, patch, changed
@@ -228,8 +263,8 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
         current = {}
         row = await tables.get(assets.ASSETS_TABLE, rid)
         if row and isinstance(row.data, dict):
-            row_kind = str(row.data.get("asset_kind") or "")
-            if row_kind not in KINDS or any(row.data.get(k) != v for k, v in identity.items()):
+            row_kind = "flexible-assets"
+            if any(row.data.get(k) != v for k, v in identity.items()):
                 raise UserError("Record identity conflict")
             await authorize(row_kind, row.data)
             current[row_kind] = row.data

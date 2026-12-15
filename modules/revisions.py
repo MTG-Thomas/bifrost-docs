@@ -25,9 +25,7 @@ SECRET_FIELDS = ("secret_algorithm", "secret_key_version", "secret_nonce", "secr
 # kind -> (table, tracked fields). Edit and restore touch only these fields.
 TRACKED: dict[str, tuple[str, tuple[str, ...]]] = {
     "documents": ("docs-documents", ("name", "content", "folder_id", "version_label", "owner", "last_reviewed_at", "next_review_at")),
-    "configurations": (assets.ASSETS_TABLE, ("name", "hostname", "serial_number", "asset_tag", "manufacturer_name", "model_name", "ip_address",
-                                               "mac_address", "notes", "configuration_type_name", "configuration_status_name", "warranty_expires_at",
-                                               "primary_ip", "interfaces", "purchased_at", "installed_at", "is_enabled")),
+    "configurations": (assets.ASSETS_TABLE, ("name", "traits", "is_enabled")),
     "locations": ("docs-locations", ("name", "notes", "address_1", "address_2", "city", "region", "postal_code", "country", "phone")),
     "domains": ("docs-domains", ("name", "registrar_name", "expires_on", "notes")),
     "ssl-certificates": ("docs-ssl-certificates", ("name", "host", "issued_by", "valid_until", "notes")),
@@ -68,6 +66,13 @@ def changed_fields(kind: str, before: dict[str, Any], after: dict[str, Any]) -> 
     labels: list[str] = []
     secret_changed = False
     for field in fields:
+        if kind == "configurations" and field == "traits":
+            old = before.get("traits") if isinstance(before.get("traits"), dict) else {}
+            new = after.get("traits") if isinstance(after.get("traits"), dict) else {}
+            for key in assets.CONFIGURATION_FIELDS:
+                if old.get(key) != new.get(key) or (key in old) != (key in new):
+                    labels.append(FIELD_LABELS.get(key, key))
+            continue
         if before.get(field) == after.get(field):
             continue
         if field in SECRET_FIELDS:

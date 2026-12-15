@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { assetKindForCatalogKind, catalogEnabledWhere, catalogEntry, catalogQueryWhere, catalogSearchWhere, isBuiltInAssetType, relatedRecordPath } from "./catalog";
+import { CONFIGURATION_ASSET_TYPE_ID, catalogEnabledWhere, catalogEntry, catalogSearchWhere, legacyConfigurationPath, relatedRecordPath } from "./catalog";
 
 describe("catalog browse contracts", () => {
   it("uses a server-side contains filter against the resource's safe search field", () => {
-    expect(catalogSearchWhere(catalogEntry("configurations"), "edge-01")).toEqual({
+    expect(catalogSearchWhere(catalogEntry("flexible-assets"), "edge-01")).toEqual({
       name: { contains: "edge-01" },
     });
   });
@@ -17,11 +17,19 @@ describe("catalog browse contracts", () => {
     expect(relatedRecordPath("unknown", "legacy-123")).toBeNull();
   });
 
+  it("redirects every legacy configuration path to the Configuration asset type", () => {
+    expect(legacyConfigurationPath("/configurations")).toBe(`/browse?type=flexible-assets&assetType=${CONFIGURATION_ASSET_TYPE_ID}`);
+    expect(legacyConfigurationPath("/configurations/config-123")).toBe("/flexible-assets/config-123");
+    expect(legacyConfigurationPath("/org/northwind/configurations")).toBe(`/org/northwind/assets/${CONFIGURATION_ASSET_TYPE_ID}`);
+    expect(legacyConfigurationPath("/org/northwind/configurations/config-123")).toBe(`/org/northwind/assets/${CONFIGURATION_ASSET_TYPE_ID}/config-123`);
+    expect(legacyConfigurationPath("/documents/doc-123")).toBeNull();
+  });
+
   it("hides archived documents and disabled records unless the caller asks to see them", () => {
     expect(catalogEnabledWhere("documents")).toEqual({ archived: { ne: true } });
     expect(catalogEnabledWhere("documents", true)).toEqual({});
-    expect(catalogEnabledWhere("configurations")).toEqual({ is_enabled: { ne: false } });
-    expect(catalogEnabledWhere("configurations", true)).toEqual({});
+    expect(catalogEnabledWhere("flexible-assets")).toEqual({ is_enabled: { ne: false } });
+    expect(catalogEnabledWhere("flexible-assets", true)).toEqual({});
     expect(catalogEnabledWhere("passwords")).toEqual({ archived: { ne: true } });
     expect(catalogEnabledWhere("passwords", true)).toEqual({});
     expect(catalogEnabledWhere("locations")).toEqual({ is_enabled: { ne: false } });
@@ -29,18 +37,8 @@ describe("catalog browse contracts", () => {
 });
 
 describe("unified documentation assets", () => {
-  it.each([
-    ["configurations", "configurations"],
-    ["flexible-assets", "flexible-assets"],
-  ] as const)("keeps %s logical while querying docs-assets as %s", (kind, assetKind) => {
-    expect(catalogEntry(kind).table).toBe("docs-assets");
-    expect(assetKindForCatalogKind(kind)).toBe(assetKind);
-    expect(catalogQueryWhere(catalogEntry(kind))).toEqual({ asset_kind: assetKind });
-  });
-
-  it("recognizes built-in type rows so custom-type surfaces can omit them", () => {
-    expect(isBuiltInAssetType({ builtin_kind: "configuration" })).toBe(true);
-    expect(isBuiltInAssetType({ builtin_kind: "flexible-asset" })).toBe(true);
-    expect(isBuiltInAssetType({ name: "Firewall" })).toBe(false);
+  it("uses Configuration as an ordinary flexible asset type without an asset-kind filter", () => {
+    expect(CONFIGURATION_ASSET_TYPE_ID).toBe("07c81ea7-d387-5ea2-a7e8-11e74fe59ad9");
+    expect(catalogEntry("flexible-assets").table).toBe("docs-assets");
   });
 });

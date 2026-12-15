@@ -82,6 +82,11 @@ def _parent_table(parent_type: Any) -> tuple[str, str]:
     return normalized, table
 
 
+def _asset_parent_type(parent_type: str, data: dict[str, Any]) -> str:
+    """Store every asset attachment under the unified flexible-assets parent."""
+    return "flexible_assets" if _grant_type(parent_type) in assets.KINDS else parent_type
+
+
 def _validate_content_type(value: str) -> str:
     content_type = str(value or "").strip()
     if (
@@ -152,12 +157,15 @@ def validate_owned_attachment_storage_path(
         or parts[-1] != file_name
     ):
         raise UserError("Attachment storage_path is not owned by its metadata")
+    path_parent_type = parent_type
+    if parent_type == "flexible_assets":
+        path_parent_type = assets.file_segment(str(data.get("flexible_asset_type_id") or ""))
     if source_system == "bifrost":
-        expected = [organization_id, "bifrost", parent_type, parent_id, attachment_id, file_name]
+        expected = [organization_id, "bifrost", path_parent_type, parent_id, attachment_id, file_name]
         if parts != expected or str(data.get("source_id") or "") != attachment_id:
             raise UserError("Attachment storage_path is not owned by its metadata")
     elif source_system == "itglue":
-        expected_prefix = [organization_id, "itglue", parent_type, parent_id, attachment_id]
+        expected_prefix = [organization_id, "itglue", path_parent_type, parent_id, attachment_id]
         if len(parts) < 6 or parts[:5] != expected_prefix:
             raise UserError("Attachment storage_path is not owned by its metadata")
     else:
@@ -207,9 +215,10 @@ async def docs_register_attachment(
         raise UserError("Parent record not found")
     parent_data = _data(parent)
     organization_id = _require_target_org(parent_data.get("organization_id"))
-    attachment_id, path = _parse_native_attachment_path(
-        organization_id, normalized_parent_type, parent_id, storage_path, file_name
-    )
+    stored_parent_type = _asset_parent_type(normalized_parent_type, parent_data)
+    path_parent_type = (assets.file_segment(str(parent_data.get("flexible_asset_type_id") or ""))
+                        if stored_parent_type == "flexible_assets" else stored_parent_type)
+    attachment_id, path = _parse_native_attachment_path(organization_id, path_parent_type, parent_id, storage_path, file_name)
     safe_content_type = _validate_content_type(content_type)
     safe_size = _validate_size(size_bytes)
     restricted = not docs_access.is_unrestricted(parent_data)
@@ -232,7 +241,7 @@ async def docs_register_attachment(
         "organization_id": organization_id,
         "source_system": "bifrost",
         "source_id": attachment_id,
-        "parent_type": normalized_parent_type,
+        "parent_type": stored_parent_type,
         "parent_id": parent_id,
         "file_kind": "attachment",
         "restricted": restricted,
@@ -241,6 +250,7 @@ async def docs_register_attachment(
         "size_bytes": safe_size,
         "storage_location": location,
         "storage_path": path,
+        **({"flexible_asset_type_id": str(parent_data.get("flexible_asset_type_id") or "")} if stored_parent_type == "flexible_assets" else {}),
     }
     existing = await tables.get(ATTACHMENTS_TABLE, attachment_id, scope=organization_id)
     if existing is not None:
@@ -279,12 +289,10 @@ async def docs_delete_attachment(attachment_id: str) -> dict[str, Any]:
     parent_type = str(data.get("parent_type") or "")
     if _grant_type(parent_type) in assets.KINDS:
         await assets.require_ready()
-    if parent_type and _grant_type(parent_type) != "flexible-assets":
+    if parent_type == "flexible_assets":
+        await docs_access.require_type(organization_id, "flexible-assets", str(data.get("flexible_asset_type_id") or "") or None)
+    elif parent_type:
         await docs_access.require_type(organization_id, parent_type)
-    elif not await docs_access.organization_allowed(organization_id):
-        # Custom-asset parents need the asset type ID, which the attachment row
-        # does not carry; still honour staff organization limits.
-        raise UserError("Your access does not include this organization")
     await require_editor("Deleting an attachment")
     await require_unrestricted_or_admin(data, "This attachment")
     location = str(data.get("storage_location") or "").strip()

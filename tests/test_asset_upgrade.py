@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from bifrost import UserError
 
-from functions import upgrade
+from functions import navigation, upgrade
 from modules import assets, docs_access, docs_secrets
 
 
@@ -41,6 +41,12 @@ class Install:
         for item in documents:
             await self.insert(table, **item)
 
+    async def upsert(self, table, row_id, data):
+        self.rows[table][row_id] = deepcopy(data)
+
+    async def delete_document(self, table, row_id):
+        self.rows[table].pop(row_id, None)
+
     async def update(self, table, row_id, changes):
         self.rows[table][row_id].update(changes)
 
@@ -52,6 +58,7 @@ def install(monkeypatch):
     monkeypatch.setattr(docs_access, "context", ctx)
     monkeypatch.setattr(upgrade, "context", ctx)
     monkeypatch.setattr(upgrade, "tables", store)
+    monkeypatch.setattr(navigation, "tables", store)
     monkeypatch.setattr(assets, "tables", store)
     monkeypatch.setattr(upgrade, "PAGE_SIZE", 2)
     return store
@@ -94,8 +101,12 @@ def test_upgrade_verifies_all_fields_and_preserves_references_and_sealed_values(
     assert len(copied) == 6
     for table, kind, _ in upgrade.SOURCES:
         for key, data in original[table].items():
-            assert copied[key]["asset_kind"] == kind
-            assert all(copied[key][field] == value for field, value in data.items())
+            assert "asset_kind" not in copied[key]
+            for field, value in data.items():
+                if field in assets.CONFIGURATION_FIELDS and kind == "configurations":
+                    assert copied[key]["traits"][field] == value and field not in copied[key]
+                else:
+                    assert copied[key][field] == value
     assert copied["config-0"]["restricted"] is False
     assert docs_secrets.decrypt_with(keys, "org-1", "docs-flexible-assets", "custom", copied["custom"]) == secret
     copied["custom"]["name"] = "Edited after upgrade"
@@ -185,22 +196,20 @@ async def test_migrated_records_enforce_logical_grants_and_tenant_boundaries(ins
     monkeypatch.setattr(revisions, "context", upgrade.context)
     upgrade.context.organization.is_provider = False
     upgrade.context.org_id = "org-1"
-    docs_grants.type_keys = ["flexible-assets:*"]
+    docs_grants.type_keys = ["firewalls"]
     get = revisions._authorized_record
     assert (await get("flexible-assets", "custom", write=False))[0] == "custom"
     with pytest.raises(UserError):
-        await get("configurations", "config-1", write=False)
-    with pytest.raises(UserError):
         await get("flexible-assets", "config-1", write=False)
-    docs_grants.type_keys = ["configurations"]
-    assert (await get("configurations", "config-1", write=False))[0] == "config-1"
+    docs_grants.type_keys = [assets.CONFIGURATION_TYPE_ID]
+    assert (await get("flexible-assets", "config-1", write=False))[0] == "config-1"
     with pytest.raises(UserError):
-        await get("configurations", "config-0", write=False)
+        await get("flexible-assets", "config-0", write=False)
     with pytest.raises(UserError):
         await get("flexible-assets", "custom", write=False)
     docs_roles.members["role-admin"].clear()
     with pytest.raises(UserError, match="restricted"):
-        await get("configurations", "config-1", write=True)
+        await get("flexible-assets", "config-1", write=True)
 
 
 @pytest.mark.parametrize("table,data", [
@@ -209,8 +218,10 @@ async def test_migrated_records_enforce_logical_grants_and_tenant_boundaries(ins
     ("docs-record-writes", {"kind": "configurations", "purpose": "pending"}),
 ])
 def test_writers_block_cutover_until_settled(install, table, data):
-    seed(install)
     install.rows[table]["work"] = data
+    assert asyncio.run(upgrade.docs_upgrade_status())["state"] == "required"
+    assert not install.rows["docs-upgrades"]
+    seed(install)
     with pytest.raises(UserError):
         asyncio.run(upgrade.docs_run_upgrade())
     assert not install.rows["docs-assets"]
@@ -226,3 +237,73 @@ def test_conflicting_legacy_type_is_not_silently_replaced(install, field):
         asyncio.run(upgrade.docs_run_upgrade())
     assert not asyncio.run(assets.is_ready())
     assert not install.rows["docs-assets"]
+
+
+@pytest.mark.asyncio
+async def test_first_visit_by_reader_seeds_once_without_an_upgrade_or_edit_privileges(install, docs_roles):
+    docs_roles.members["role-admin"].clear()
+    upgrade.context.organization.is_provider = False
+    assert (await upgrade.docs_upgrade_status())["state"] == "complete"
+    assert len(install.rows["docs-upgrades"]) == 1
+    assert "builtin_kind" not in install.rows[upgrade.TYPES][assets.CONFIGURATION_TYPE_ID]
+    layout = await navigation.docs_navigation()
+    assert [s["name"] for s in layout["sections"]] == ["Core", "Custom Assets"]
+    assert not layout["can_edit"]
+    with pytest.raises(UserError):
+        await navigation.docs_save_navigation([], [])
+    with pytest.raises(UserError):
+        await upgrade.docs_run_upgrade()
+
+
+@pytest.mark.asyncio
+async def test_layout_and_type_deletion_are_not_reversed_on_reopen(install):
+    seed(install)
+    install.rows[upgrade.TYPES]["firewalls"] = {"name": "Firewalls"}
+    await upgrade.docs_run_upgrade()
+    layout = await navigation.docs_navigation()
+    config = f"asset:{assets.CONFIGURATION_TYPE_ID}"
+    assert layout["sections"][0]["items"][3] == config
+    assert layout["sections"][1]["items"] == ["asset:firewalls"]
+    edited = [{"id": "custom", "name": "Infrastructure", "items": [config, "documents"]}]
+    await navigation.docs_save_navigation(edited, ["passwords", "asset:firewalls"])
+    assert (await navigation.docs_navigation())["sections"] == edited
+    with pytest.raises(UserError):
+        await navigation.docs_save_navigation(edited, [config])
+    await navigation.docs_save_navigation([], [config, "asset:firewalls", "documents"])
+    await upgrade.docs_upgrade_status()
+    assert (await navigation.docs_navigation())["sections"] == []
+    assert (await navigation.docs_navigation())["default_section_id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_deleted_seed_type_is_not_recreated(install):
+    await upgrade.docs_upgrade_status()
+    await install.delete_document(upgrade.TYPES, assets.CONFIGURATION_TYPE_ID)
+    await upgrade.docs_upgrade_status()
+    assert not install.rows[upgrade.TYPES]
+
+
+@pytest.mark.asyncio
+async def test_migrates_grants_links_files_and_revision_values_and_retries_safely(install):
+    seed(install)
+    grants = install.rows[docs_access.GRANTS_TABLE]
+    for principal, key in [("customer", "configurations"), ("custom-only", docs_access.ALL_ASSETS)]:
+        grants[principal] = dict(organization_id="org-1", principal_kind="user", principal_id=principal, type_key=key)
+    staff = install.rows[docs_access.STAFF_TABLE]
+    staff["old"] = dict(organization_id="provider", user_id="a", kind="type", value="configurations")
+    install.rows["docs-revisions"]["r"] = dict(kind="configurations", record_id="config-1", values={"hostname": "old"})
+    install.rows["docs-relationships"]["link"] = dict(source_type="configurations", target_type="configurations")
+    install.rows["docs-attachments"]["f"] = dict(organization_id="org-1", parent_type="configurations", parent_id="config-1",
+                                                 storage_path="org-1/bifrost/configurations/config-1/file")
+    await upgrade.docs_run_upgrade()
+    await upgrade._grants({"firewalls", assets.CONFIGURATION_TYPE_ID})
+    await upgrade._references()
+    assert {row["principal_id"]: row["type_key"] for row in grants.values() if "principal_id" in row} == {
+        "customer": assets.CONFIGURATION_TYPE_ID, "custom-only": "firewalls",
+    }
+    assert {row.get("value") for row in staff.values() if row.get("kind") == "type"} == {assets.CONFIGURATION_TYPE_ID}
+    assert install.rows["docs-revisions"]["r"]["values"] == {"traits": {"hostname": "old"}, "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID}
+    assert set(install.rows["docs-relationships"]["link"].values()) == {"flexible_assets"}
+    file = install.rows["docs-attachments"]["f"]
+    assert file["parent_type"] == "flexible_assets" and file["flexible_asset_type_id"] == assets.CONFIGURATION_TYPE_ID
+    assert file["storage_path"] == "org-1/bifrost/configurations/config-1/file"

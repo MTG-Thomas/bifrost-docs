@@ -9,6 +9,7 @@ vi.mock("@/components/layout/useDocsOrganizations", () => ({ useDocsOrganization
 vi.mock("@/components/layout/useOrgNameMap", () => ({ useOrgNameMap: () => ({ "org-a": "Organization A", "org-b": "Organization B" }) }));
 vi.mock("@/components/bifrost/BfDataTable", () => ({ BfDataTable: ({ rows, caption }: { rows: Array<{ id: string }>; caption: string }) => <div aria-label="results">{caption}:{rows.map((row) => row.id).join(",")}</div> }));
 
+import { CONFIGURATION_ASSET_TYPE_ID } from "@/lib/catalog";
 import { GlobalKindPage, GlobalPage } from "./GlobalPages";
 
 /** Count shown on a core tile or a typed count-list row, found by its visible name. */
@@ -16,19 +17,18 @@ function countOf(name: string) {
   return screen.getByRole("link", { name: new RegExp(name) }).querySelector(".home-tile__count, .count-list__count");
 }
 
+const config = { id: CONFIGURATION_ASSET_TYPE_ID, data: { name: "Configurations", fields: [] } };
 const importedA = { id: "destination-a", data: { name: "Endpoints", source_system: "itglue", source_id: "source-type-7", organization_id: "org-a", fields: [] } };
 const importedB = { id: "destination-b", data: { name: "Endpoints", source_system: "itglue", source_id: "source-type-7", organization_id: "org-b", fields: [] } };
 
-function response(table: string, options?: { where?: Record<string, unknown> }) {
-  if (table === "docs-flexible-asset-types") return { table_id: "types-uuid", documents: [importedA, importedB], total: 2 };
-  if (table === "docs-configuration-types") return { table_id: "configuration-types-uuid", documents: [{ id: "configuration-type", data: { name: "Firewall" } }], total: 1 };
-  if (table === "docs-assets" && options?.where?.asset_kind === "configurations") return { table_id: "configurations-uuid", documents: [{ id: "configuration", data: { configuration_type_name: "Firewall" } }], total: 1 };
+function response(table: string) {
+  if (table === "docs-flexible-asset-types") return { table_id: "types-uuid", documents: [config, importedA, importedB], total: 3 };
   if (table === "docs-assets") return { table_id: "assets-uuid", documents: [{ id: "asset", data: { name: "Router", organization_id: "org-b" } }], total: 7 };
   return { table_id: `${table}-uuid`, documents: [], total: 2 };
 }
 
 beforeEach(() => {
-  mocks.query.mockImplementation(async (table: string, options) => response(table, options));
+  mocks.query.mockImplementation(async (table: string) => response(table));
   mocks.get.mockResolvedValue({ table_id: "types-uuid", data: { fields: [] } });
   mocks.subscribe.mockReturnValue(vi.fn());
 });
@@ -41,7 +41,7 @@ describe("Global pages", () => {
     const expected = organizationId ? 2 : 3;
     mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown>; limit: number }) => {
       if (table === "docs-flexible-asset-types") {
-        const documents = [importedA, importedB].filter(row => !options.where?.organization_id || row.data.organization_id === options.where.organization_id);
+        const documents = [config, importedA, importedB];
         return { table_id: "types-uuid", documents, total: documents.length };
       }
       if (!tables.includes(table)) return response(table);
@@ -55,16 +55,17 @@ describe("Global pages", () => {
       return { table_id: `${table}-uuid`, documents: rows.slice(0, options.limit), total: rows.length };
     });
     render(<MemoryRouter><GlobalPage /></MemoryRouter>);
-    for (const name of ["Passwords", "Locations", "Documents", "Firewall", "Endpoints"]) {
+    for (const name of ["Passwords", "Locations", "Documents", "Configurations", "Endpoints"]) {
       await waitFor(() => expect(countOf(name)).toHaveTextContent(new RegExp(`^${expected}$`)));
     }
     for (const [table, options] of mocks.query.mock.calls.filter(([table]) => tables.includes(table))) {
       expect(options.limit).toBe(1);
       expect(options.where).toMatchObject({ is_enabled: { ne: false } });
       if (organizationId) expect(options.where).toMatchObject({ organization_id: organizationId });
-      if (table === "docs-assets" && options.where.asset_kind === "configurations") expect(options.where).toMatchObject({ configuration_type_name: "Firewall" });
-      // Types are one shared library: every scope reads the whole directory and filters assets by organization.
-      if (table === "docs-assets" && options.where.asset_kind === "flexible-assets") expect(options.where).toMatchObject({ flexible_asset_type_id: { in: ["destination-a", "destination-b"] } });
+      if (table === "docs-assets") {
+        expect(options.where.flexible_asset_type_id.in).toEqual(expect.arrayContaining([expect.any(String)]));
+        expect(options.where).not.toHaveProperty("asset_kind");
+      }
     }
   });
 
@@ -104,7 +105,6 @@ describe("Global pages", () => {
       ["Locations", "/global/locations", "2"],
       ["Documents", "/global/documents", "2"],
     ]));
-    expect(screen.getByRole("link", { name: "All configurations" })).toHaveAttribute("href", "/global/configurations");
   });
 
   it("shows a dash instead of zero when core counts cannot load", async () => {
@@ -119,20 +119,18 @@ describe("Global pages", () => {
   it("renders typed count lists and a single global entry for two imported copies", async () => {
     render(<MemoryRouter><GlobalPage /></MemoryRouter>);
 
-    expect(screen.getByRole("heading", { level: 2, name: "Configurations by type" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Custom assets by type" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Assets by type" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("link", { name: /Endpoints/ })).toHaveAttribute("href", "/global/assets/destination-a"));
     expect(screen.getAllByRole("link", { name: /Endpoints/ })).toHaveLength(1);
-    expect(screen.getByRole("link", { name: /Firewall/ })).toHaveAttribute("href", "/global/configurations?configurationType=Firewall");
     expect(countOf("Endpoints")).toHaveTextContent("7");
   });
 
   it("sorts types by count and tucks empty types behind a toggle", async () => {
     mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown> }) => {
-      if (table === "docs-configuration-types") return { table_id: "configuration-types-uuid", documents: ["Firewall", "Switch", "Printer"].map(name => ({ id: name, data: { name } })), total: 3 };
-      if (table === "docs-assets" && (options.where as Record<string, unknown>)?.asset_kind === "configurations") {
+      if (table === "docs-flexible-asset-types") return { table_id: "configuration-types-uuid", documents: ["Firewall", "Switch", "Printer"].map(name => ({ id: name, data: { name } })), total: 3 };
+      if (table === "docs-assets") {
         const totals: Record<string, number> = { Firewall: 3, Switch: 9, Printer: 0 };
-        return { table_id: "configurations-uuid", documents: [], total: totals[String(options.where?.configuration_type_name)] ?? 0 };
+        return { table_id: "configurations-uuid", documents: [], total: totals[String((options.where?.flexible_asset_type_id as { in: string[] }).in[0])] ?? 0 };
       }
       return response(table);
     });
@@ -149,10 +147,10 @@ describe("Global pages", () => {
 
   it("loads typed configuration totals without downloading every configuration record", async () => {
     mocks.query.mockImplementation(async (table: string, options: Record<string, unknown>) => {
-      if (table === "docs-configuration-types") return { table_id: "configuration-types-uuid", documents: [{ id: "configuration-type", data: { name: "Firewall" } }], total: 1 };
-      if (table === "docs-assets" && (options.where as Record<string, unknown>)?.asset_kind === "configurations") {
+      if (table === "docs-flexible-asset-types") return { table_id: "configuration-types-uuid", documents: [{ id: "configuration-type", data: { name: "Firewall" } }], total: 1 };
+      if (table === "docs-assets") {
         const where = options.where as Record<string, unknown> | undefined;
-        if (options.limit === 1 && where?.configuration_type_name === "Firewall") return { table_id: "configurations-uuid", documents: [], total: 12500 };
+        if (options.limit === 1 && (where?.flexible_asset_type_id as { in: string[] }).in[0] === "configuration-type") return { table_id: "configurations-uuid", documents: [], total: 12500 };
         throw new Error("Detailed configuration payload exceeds the request budget");
       }
       return response(table);
@@ -189,7 +187,7 @@ describe("Global pages", () => {
     act(() => screen.getByRole("button", { name: "Retry" }).click());
     await waitFor(() => expect(release).toBeDefined());
 
-    expect(screen.queryByText("No custom asset types are available in this scope.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No asset types are available in this scope.")).not.toBeInTheDocument();
     await act(async () => release?.(response("docs-flexible-asset-types")));
     expect(await screen.findByRole("link", { name: /Endpoints/ })).toBeInTheDocument();
   });
@@ -216,10 +214,10 @@ describe("Global pages", () => {
     await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ where: expect.objectContaining({ flexible_asset_type_id: { in: ["destination-a", "destination-b"] } }) })));
   });
 
-  it("filters global configurations by the clicked stored type name", async () => {
+  it("resolves the legacy configuration URL through the ordinary type filter", async () => {
     render(<MemoryRouter initialEntries={["/global/configurations?type=Firewall"]}><Routes><Route path="/global/:kind" element={<GlobalKindPage />} /></Routes></MemoryRouter>);
 
-    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ where: expect.objectContaining({ configuration_type_name: "Firewall" }) })));
-    expect(screen.getByRole("heading", { name: "Configurations — Firewall" })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-assets", expect.objectContaining({ where: expect.objectContaining({ flexible_asset_type_id: { in: [CONFIGURATION_ASSET_TYPE_ID] } }) })));
+    expect(screen.getByRole("heading", { name: "Configurations" })).toBeInTheDocument();
   });
 });

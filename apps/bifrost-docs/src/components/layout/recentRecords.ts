@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { tables } from "@/lib/data";
-import { assetKindForCatalogKind, catalogEntry, isCatalogKind, type CatalogKind } from "@/lib/catalog";
+import { catalogEntry, isCatalogKind, type CatalogKind } from "@/lib/catalog";
 import { type DocsOrganization, useDocsOrganizations } from "./useDocsOrganizations";
 
 export type RecentRecord = { id: string; kind: string; name: string; organizationId: string; visitedAt: number };
@@ -112,8 +112,7 @@ export function useRecentRecords() {
         if (!belongsToScope(item, organizationId)) return null;
         const entry = catalogEntry(item.kind);
         const document = await tables.get(entry.table, item.id, item.organizationId);
-        const expectedAssetKind = assetKindForCatalogKind(item.kind);
-        if (!document || !current() || document.data?.organization_id !== item.organizationId || (expectedAssetKind && document.data?.asset_kind !== expectedAssetKind)) return null;
+        if (!document || !current() || document.data?.organization_id !== item.organizationId) return null;
         const name = typeof document.data?.name === "string" && document.data.name.trim() ? document.data.name : null;
         return name ? { ...item, name } : null;
       } catch {

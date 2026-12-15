@@ -104,12 +104,13 @@ async def docs_list_revisions(kind: str, record_id: str) -> dict[str, Any]:
     if kind in record_writes.KINDS:
         await assets.require_ready()
     row_id, data, org_id = await _authorized_record(kind, record_id, write=False)
-    rows = await revisions.history(kind, row_id, org_id)
-    keys = await public_trait_keys(data["flexible_asset_type_id"]) if kind == "flexible-assets" else set()
+    history_kind = "flexible-assets" if kind in assets.KINDS else kind
+    rows = await revisions.history(history_kind, row_id, org_id)
+    keys = await public_trait_keys(data["flexible_asset_type_id"]) if kind in assets.KINDS else set()
 
     def visible(values):
         result = revisions.public_values(kind, values)
-        if kind == "flexible-assets":
+        if kind in assets.KINDS:
             traits = values.get("traits")
             result["traits"] = {k: v for k, v in traits.items() if k in keys} if isinstance(traits, dict) else {}
         return result
@@ -118,7 +119,7 @@ async def docs_list_revisions(kind: str, record_id: str) -> dict[str, Any]:
     newer = revisions.snapshot(kind, data)  # each revision is compared with the state that replaced it
     for revision_id, revision in rows:
         values = revision.get("values") if isinstance(revision.get("values"), dict) else {}
-        if revision.get("kind") != kind or (kind == "flexible-assets" and
+        if revision.get("kind") != history_kind or (kind in assets.KINDS and
                 values.get("flexible_asset_type_id") != data.get("flexible_asset_type_id")):
             continue
         items.append({

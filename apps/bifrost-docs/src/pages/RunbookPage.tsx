@@ -230,9 +230,9 @@ export function RunbookPage() {
         {kinds.includes("documents") && <BfMultiSelect label="Document folders" value={folderKeys} onValueChange={setFolderKeys} disabled={!selected.length}
           placeholder="All folders" searchPlaceholder="Search folders" options={choices.folders.map((folder) => ({ value: folder.key, label: folder.label }))}
           hint="Leave empty to include every document you can read. A folder includes its subfolders." />}
-        {kinds.includes("flexible_assets") && <BfMultiSelect label="Custom asset types" value={assetTypeKeys} onValueChange={setAssetTypeKeys} disabled={!selected.length}
+        {kinds.includes("flexible_assets") && <BfMultiSelect label="Asset types" value={assetTypeKeys} onValueChange={setAssetTypeKeys} disabled={!selected.length}
           placeholder="All asset types" searchPlaceholder="Search asset types" options={choices.assetTypes.map((type) => ({ value: type.key, label: type.label }))}
-          hint="Leave empty to include every custom asset type." />}
+          hint="Leave empty to include every asset type." />}
         <p className="text-sm text-muted-foreground">Password values are never included. Records you cannot see in Docs are left out. Images are embedded up to 150 MB per runbook; beyond that they appear as placeholders.</p>
         <BfSelect label="Keep download for" value={retentionDays} onValueChange={setRetentionDays} options={RETENTION_OPTIONS} className="max-w-xs"
           hint="After this the runbook file is deleted and its download link stops working." />
