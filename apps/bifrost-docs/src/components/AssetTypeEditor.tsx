@@ -3,12 +3,13 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
+import { BfCombobox } from "@/components/bifrost/BfCombobox";
 import { BfCheckbox } from "@/components/bifrost/BfSelection";
 import { BfTextField, BfTextarea } from "@/components/bifrost/BfField";
 import { BfSelect } from "@/components/bifrost/BfSelect";
 
 export type AssetFieldType = "text" | "textbox" | "number" | "date" | "checkbox" | "select" | "header" | "url" | "tag" | "upload" | "password" | "totp" | "unknown";
-type SourceState = Pick<AssetTypeField, "key" | "name" | "type" | "required" | "show_in_list" | "default_value" | "options">;
+type FieldDefinition = Pick<AssetTypeField, "key" | "name" | "type" | "required" | "show_in_list" | "default_value" | "options">;
 
 export type AssetTypeField = {
   key: string;
@@ -24,7 +25,7 @@ export type AssetTypeField = {
   readOnly?: boolean;
   /** The exact imported schema object, including attributes that this UI does not model. */
   source?: Record<string, unknown>;
-  sourceState?: SourceState;
+  sourceState?: FieldDefinition;
 };
 
 export type AssetTypeValues = {
@@ -32,6 +33,13 @@ export type AssetTypeValues = {
   icon: string;
   active: boolean;
   fields: AssetTypeField[];
+};
+
+type AssetFieldTemplates = {
+  items: { id: string; assetType: string; field: FieldDefinition }[];
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
 };
 
 const FIELD_TYPES: Array<{ value: AssetFieldType; label: string }> = [
@@ -80,7 +88,7 @@ function optionsFrom(value: unknown): string[] | null {
   return options.length ? options : null;
 }
 
-function stateFor(field: AssetTypeField): SourceState {
+function stateFor(field: AssetTypeField): FieldDefinition {
   return {
     key: field.key,
     name: field.name,
@@ -168,12 +176,13 @@ function isReadOnly(field: AssetTypeField): boolean {
   return Boolean(field.readOnly);
 }
 
-export function AssetTypeEditor({ initial, onSave, onCancel, saving = false, sourceMapped = false }: {
+export function AssetTypeEditor({ initial, onSave, onCancel, saving = false, sourceMapped = false, fieldTemplates }: {
   initial?: Partial<AssetTypeValues>;
   onSave: (values: AssetTypeValues) => Promise<void>;
   onCancel: () => void;
   saving?: boolean;
   sourceMapped?: boolean;
+  fieldTemplates?: AssetFieldTemplates;
 }) {
   const [values, setValues] = useState<AssetTypeValues>(() => assetTypeDefaults(initial));
   const [error, setError] = useState("");
@@ -181,6 +190,20 @@ export function AssetTypeEditor({ initial, onSave, onCancel, saving = false, sou
   useEffect(() => { setValues(JSON.parse(initialKey) as AssetTypeValues); setError(""); }, [initialKey]);
   const update = (changes: Partial<AssetTypeValues>) => setValues((current) => ({ ...current, ...changes }));
   const updateField = (index: number, changes: Partial<AssetTypeField>) => update({ fields: values.fields.map((field, position) => position === index ? { ...field, ...changes } : field) });
+  const addBlankField = () => setValues((current) => ({ ...current, fields: [...current.fields, emptyField(current.fields.length)] }));
+  const usedKeys = new Set(values.fields.map((field) => field.key.trim().toLowerCase()));
+  const templateOptions = (fieldTemplates?.items ?? []).map(({ id, assetType, field }) => {
+    const used = usedKeys.has(field.key.toLowerCase());
+    const kind = FIELD_TYPES.find(({ value }) => value === field.type)?.label ?? field.type;
+    return {
+      value: id,
+      label: field.name,
+      description: [assetType, kind, used ? "Key already in use" : null].filter(Boolean).join(" · "),
+      keywords: [field.key],
+      disabled: used,
+    };
+  });
+  const templateStatus = fieldTemplates?.loading ? "Loading existing fields…" : "No reusable fields available.";
   const move = (index: number, direction: -1 | 1) => {
     const target = index + direction;
     if (target < 0 || target >= values.fields.length || isReadOnly(values.fields[index]) || isReadOnly(values.fields[target])) return;
@@ -207,7 +230,36 @@ export function AssetTypeEditor({ initial, onSave, onCancel, saving = false, sou
     {error && <BfAlert tone="danger" title="Could not save asset type">{error}</BfAlert>}
     <div className="grid items-start gap-3 sm:grid-cols-2"><BfTextField label="Type name" value={values.name} onChange={(event) => update({ name: event.target.value })} /><AssetIconPicker value={values.icon} onChange={icon => update({ icon })} /></div>
     <BfCheckbox checked={values.active} onChange={(active) => update({ active })}>Active and available for new assets</BfCheckbox>
-    <section className="grid gap-3" aria-label="Asset type fields"><div className="flex items-center justify-between gap-3"><h3 className="text-sm font-semibold">Fields</h3><BfButton variant="secondary" type="button" icon={<Plus size={15} />} onClick={() => update({ fields: [...values.fields, emptyField(values.fields.length)] })}>Add field</BfButton></div>
+    <section className="grid gap-3" aria-label="Asset type fields">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold">Fields</h3>
+        {fieldTemplates ? <BfCombobox
+          label="Add field"
+          actionTrigger={{ icon: <Plus size={15} /> }}
+          searchPlaceholder="Search existing fields"
+          emptyText={fieldTemplates.loading ? templateStatus : "No matching fields."}
+          options={[
+            { value: "blank-field", label: "Blank field", icon: <Plus size={15} /> },
+            ...(templateOptions.length ? templateOptions : fieldTemplates.error ? [] : [
+              { value: "template-status", label: templateStatus, disabled: true },
+            ]),
+          ]}
+          disabled={saving}
+          onValueChange={(id) => {
+            if (id === "blank-field") { addBlankField(); return; }
+            const template = fieldTemplates.items.find((item) => item.id === id);
+            if (template && !usedKeys.has(template.field.key.toLowerCase())) {
+              update({ fields: [...values.fields, { ...template.field, options: template.field.options?.slice() ?? null }] });
+            }
+          }}
+        /> : <BfButton variant="secondary" type="button" icon={<Plus size={15} />} onClick={addBlankField}>Add field</BfButton>}
+      </div>
+      {fieldTemplates?.error && (
+        <BfAlert tone="danger" title="Could not load existing fields">
+          {fieldTemplates.error}
+          <div className="mt-2"><BfButton type="button" variant="secondary" onClick={fieldTemplates.onRetry}>Retry</BfButton></div>
+        </BfAlert>
+      )}
       {values.fields.length === 0 && <p className="text-sm text-muted-foreground">Add fields to define the asset schema.</p>}
       {values.fields.map((field, index) => {
         const readOnly = isReadOnly(field);

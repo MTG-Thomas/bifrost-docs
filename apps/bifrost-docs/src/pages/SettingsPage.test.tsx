@@ -102,6 +102,68 @@ describe("navigation settings", () => {
 });
 
 describe("custom asset type templates", () => {
+  it("copies a field from a later page of shared types into the new draft", async () => {
+    const legacyFirewall = {
+      id: "legacy-firewall",
+      data: {
+        name: "Legacy firewall",
+        active: false,
+        source_system: "itglue",
+        fields: [
+          { id: "glue-field", attributes: {
+            "name-key": "deployment_mode", name: "Deployment mode", kind: "Dropdown",
+            required: true, "show-in-list": true, "default-value": "Standalone",
+            options: ["Standalone", "High availability"],
+          } },
+          { attributes: { "name-key": "credential", name: "Credential", kind: "Password" } },
+        ],
+      },
+    };
+    mocks.query.mockImplementation(async (_table, { offset, limit }) => ({
+      table_id: "asset-types",
+      documents: offset === 0
+        ? Array.from({ length: limit }, (_, index) => ({ id: `type-${index}`, data: { name: `Existing type ${index}` } }))
+        : [legacyFirewall],
+    }));
+    render(<MemoryRouter initialEntries={["/settings/custom-asset-types"]}><Routes><Route path="/settings/*" element={<SettingsRoutes isAdmin />} /></Routes></MemoryRouter>);
+
+    fireEvent.click(screen.getByRole("button", { name: "New asset type" }));
+    const picker = screen.getByRole("button", { name: "Add field" });
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("option", { name: "Blank field" }));
+    expect(screen.getByLabelText("Field name")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+    fireEvent.click(picker);
+    const search = screen.getByRole("searchbox", { name: "Search existing fields" });
+    fireEvent.change(search, { target: { value: "legacy firewall" } });
+    const template = await screen.findByRole("option", { name: /Deployment mode.*Legacy firewall/ });
+    expect(screen.queryByRole("option", { name: /Credential/ })).not.toBeInTheDocument();
+    fireEvent.click(template);
+    expect(picker).toHaveFocus();
+
+    expect(screen.getByLabelText("Options")).toHaveValue("Standalone\nHigh availability");
+    expect(mocks.mutate).not.toHaveBeenCalled();
+    fireEvent.click(picker);
+    expect(screen.getByRole("option", { name: /Deployment mode.*Key already in use/ })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search existing fields" }), { key: "Escape" });
+    fireEvent.change(screen.getByLabelText("Type name"), { target: { value: "Branch firewall" } });
+    fireEvent.change(screen.getByLabelText("Field name"), { target: { value: "Deployment" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save asset type" }));
+
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith({
+      action: "create",
+      request_id: expect.any(String),
+      values: {
+        name: "Branch firewall", icon: "", active: true,
+        fields: [{
+          key: "deployment_mode", name: "Deployment", type: "select", required: true,
+          show_in_list: true, default_value: "Standalone", options: ["Standalone", "High availability"],
+        }],
+      },
+    }));
+  });
+
   it("previews portable JSON before downloading and allows cancellation without a write", async () => {
     mocks.query.mockResolvedValue({ table_id: "asset-types", total: 1, documents: [
       { id: "private-id", data: { name: "Switch", source_system: "bifrost", fields: [

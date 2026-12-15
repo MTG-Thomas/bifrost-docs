@@ -143,6 +143,21 @@ export function assetTypeValuesFromTemplate(template: AssetTypeTemplate, active 
   };
 }
 
+function portableAssetTypeField(field: AssetTypeField): PortableAssetTypeField {
+  return {
+    key: field.key, name: field.name, type: field.type, required: field.required,
+    show_in_list: field.show_in_list, default_value: field.default_value,
+    options: field.options ? [...field.options] : null,
+  };
+}
+
+export function assetTypeFieldTemplate(field: AssetTypeField): PortableAssetTypeField | undefined {
+  if (field.readOnly) return undefined;
+  const errors: string[] = [];
+  const definition = parseField(portableAssetTypeField(field), 0, errors);
+  return errors.length ? undefined : definition;
+}
+
 /** Create an explicit portable payload; editor-only and source-system fields never leave the browser. */
 export function exportAssetTypeTemplate(values: AssetTypeValues): AssetTypeTemplate {
   const protectedField = values.fields.find((field) => field.readOnly || !portableFieldTypes.includes(field.type));
@@ -151,11 +166,7 @@ export function exportAssetTypeTemplate(values: AssetTypeValues): AssetTypeTempl
     schema_version: ASSET_TYPE_TEMPLATE_SCHEMA_VERSION,
     name: values.name.trim(),
     ...(values.icon.trim() ? { icon: values.icon.trim() } : {}),
-    fields: values.fields.map((field) => ({
-      key: field.key, name: field.name, type: field.type, required: field.required,
-      show_in_list: field.show_in_list, default_value: field.default_value,
-      options: field.options ? [...field.options] : null,
-    })),
+    fields: values.fields.map(portableAssetTypeField),
   };
   const result = parseAssetTypeTemplate(JSON.stringify(definition));
   if (!result.definition) throw new Error(result.errors.join(" "));
