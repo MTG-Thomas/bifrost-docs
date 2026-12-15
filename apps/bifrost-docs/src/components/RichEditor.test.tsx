@@ -134,6 +134,34 @@ describe("RichEditor", () => {
     }
   });
 
+  it("keeps an image-only numbered step in place through upload and reload", async () => {
+    const onChange = vi.fn();
+    const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:step");
+    const original = URL.createObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:step");
+    try {
+      const editor = render(<RichEditor label="Content" value="<p>Paste target</p>" onChange={onChange} onImageUpload={onImageUpload} />);
+      const target = (await screen.findByText("Paste target")).closest(".tiptap")!;
+      const html = '<p>Steps:</p><ol><li>Open the portal</li><li><img alt="Screenshot" src="data:image/png;base64,cG5n"></li><li>Click Save</li><li>Close the window</li></ol>';
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", {
+        value: { files: [], types: ["text/html"], getData: (type: string) => type === "text/html" ? html : "" },
+      });
+      fireEvent(target, paste);
+      await waitFor(() => expect(onChange.mock.lastCall?.[0]).toContain("bifrost-attachment:step"));
+      const saved = onChange.mock.lastCall![0];
+      editor.unmount();
+      const { container } = render(<RichEditor label="Content" value={saved} onChange={onChange} />);
+      await screen.findByText("Click Save");
+      const steps = container.querySelectorAll(".tiptap ol > li");
+      expect(Array.from(steps, (step) => step.textContent)).toEqual(["Open the portal", "", "Click Save", "Close the window"]);
+      expect(steps[1].querySelector("img")).toBeInTheDocument();
+      expect(container.querySelector(".tiptap ul")).toBeNull();
+    } finally {
+      URL.createObjectURL = original;
+    }
+  });
+
   it("keeps mixed Word paste text and screenshot positions while uploading its images", async () => {
     const onChange = vi.fn();
     const onImageUpload = vi.fn()

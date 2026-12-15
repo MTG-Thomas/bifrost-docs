@@ -71,6 +71,11 @@ export function preparePastedHtml(html: string, clipboardFiles: File[], pasteId 
   const images: PastedImage[] = [];
 
   document.body.querySelectorAll("img").forEach((image, index) => {
+    // Tiptap list items require a paragraph before their first block image.
+    const item = image.parentElement;
+    if (item?.tagName === "LI" && item.firstChild === image) {
+      item.prepend(document.createElement("p"));
+    }
     const source = image.getAttribute("src")?.trim() ?? "";
     const placeholder = `${PASTE_IMAGE_PLACEHOLDER}${pasteId}-${index}`;
     const isSelfContained = DATA_IMAGE.test(source);
