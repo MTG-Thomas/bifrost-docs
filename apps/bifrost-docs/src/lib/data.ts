@@ -32,6 +32,7 @@ const SIDE_EFFECT_FREE = new Set([
   "functions/exports.py::docs_runbook_list",
   "functions/exports.py::docs_runbook_download",
   "functions/upgrade.py::docs_upgrade_status",
+  "functions/navigation.py::docs_navigation",
 ]);
 
 function settle<T>(run: () => T | Promise<T>): Promise<T> {

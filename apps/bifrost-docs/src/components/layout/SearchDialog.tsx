@@ -71,7 +71,10 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
                 ...(target.kind === "configurations" ? { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID } : {}),
                 [field]: { contains: query.trim() },
               };
-              const response = await tables.query(entry.table, { where, limit: 50, offset, order_by: "name", order_dir: "asc" });
+              // A field can fill the entire preview. Only overfetch when filtering or
+              // duplicate matches require another page, and never count all matches.
+              const limit = offset === 0 ? 8 : 50;
+              const response = await tables.query(entry.table, { where, limit, offset, skip_count: true, order_by: "name", order_dir: "asc" });
               const rows = response.documents ?? [];
               for (const row of rows) {
                 const data = row.data ?? {};
@@ -85,7 +88,7 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
                 if (found.size === 8) break;
               }
               offset += rows.length;
-              if (!active || rows.length < 50 || offset >= (response.total ?? offset)) break;
+              if (!active || rows.length < limit) break;
             }
             if (found.size >= 8 || !active) break;
           }

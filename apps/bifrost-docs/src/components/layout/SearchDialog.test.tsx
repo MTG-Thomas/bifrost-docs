@@ -76,3 +76,17 @@ it.each(["agent_version", "Agent version", "8.1.2"])("searches integration field
   expect(mocks.query.mock.calls.filter(([, params]) => params.where.integration_card_search)).toHaveLength(1);
   expect(mocks.query.mock.calls.every(([, params]) => params.where.organization_id === "org-1")).toBe(true);
 });
+
+it("skips totals and still pages past a full preview of disabled matches", async () => {
+  mocks.query.mockImplementation(async (table, { where, offset }) => {
+    if (table !== "docs-assets" || !where.integration_card_search) return { documents: [], total: -1 };
+    const documents = offset === 0
+      ? Array.from({ length: 8 }, (_, i) => ({ id: String(i), data: { is_enabled: false } }))
+      : [{ id: "active", data: { name: "Active printer", organization_id: "org-1" } }];
+    return { documents, total: -1 };
+  });
+  openSearch();
+  expect(await screen.findByRole("link", { name: "Active printer Northern Star" })).toBeVisible();
+  const calls = mocks.query.mock.calls.filter(([, options]) => options.where.integration_card_search);
+  expect(calls.map(([, o]) => [o.offset, o.limit, o.skip_count])).toEqual([[0, 8, true], [8, 50, true]]);
+});

@@ -114,7 +114,7 @@ export function useDnsChanges(domainId: string | null, organizationId: string, r
 
 export function useDashTiles(organizationId: string) {
   return useLoad<DashTile[]>(organizationId || null, [], async () => {
-    const result = await query(DASH_TILES_TABLE, { where: { organization_id: organizationId }, limit: 50, offset: 0 });
+    const result = await query(DASH_TILES_TABLE, { where: { organization_id: organizationId }, limit: 50, offset: 0, skip_count: true });
     return rows<DashTile>(result.documents ?? []).sort((a, b) => (a.sort ?? 100) - (b.sort ?? 100) || a.title.localeCompare(b.title));
   });
 }

@@ -1052,7 +1052,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     });
     renderApp("/browse?type=flexible-assets");
 
-    await screen.findByText("Active Directory");
+    await screen.findByRole("button", { name: /Active Directory/ });
     expect(screen.getAllByRole("button", { name: /Active Directory/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: /Active Directory/ }));
     // The global list is the regular list page without an organization filter.

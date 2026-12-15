@@ -127,3 +127,11 @@ export function relatedRecordPath(type: unknown, id: unknown): string | null {
 export function lowerLabel(label: string): string {
   return label.split(" ").map((word) => (/^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase())).join(" ");
 }
+
+/** Identical query arguments let the home tiles share the sidebar's scoped reads. */
+export function coreCountTargets(organizationId: string) {
+  return (["passwords", "locations", "documents", "domains", "ssl-certificates"] as const).map(key => ({
+    key, table: catalogEntry(key).table,
+    where: { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}), ...catalogEnabledWhere(key) },
+  }));
+}
