@@ -27,6 +27,11 @@ async def send_batch(acme_id, branch_id, switch_type_id):
                     "organization_id": acme_id,
                     "kind": "configurations",
                     "values": {"name": "ACME-PC-01", "primary_ip": "192.0.2.42"},
+                    "card": {
+                        "title": "NinjaOne",
+                        "icon": "Monitor",
+                        "fields": {"Agent version": "8.1", "Online": True, "Pending patches": 0},
+                    },
                 },
                 {
                     "source_id": "67890",
@@ -51,6 +56,30 @@ counts plus `results` in input order. Each result has an outcome and, when valid
 the source ID. Successful results have a record ID and changed field labels.
 Failed results include an error. Retry interrupted items with their original IDs.
 Fix invalid inputs before retrying. Never dispatch a child workflow for each device.
+
+## Integration cards
+
+Each synced asset can show one read-only card from its source. Use `values`
+for editable device fields and `card.fields` for information you want to show
+without adding fields to the asset type. Both are written together. Anyone
+who can read the asset can read its card. Select public display values explicitly
+and keep secrets and raw API responses out of the payload.
+
+- For a card-only refresh, send the existing source ID, organization and kind
+  with `"values": {}` and the complete card. Creation still requires a name
+  and any fields required by the asset type.
+- Omit `card` to keep it on ordinary updates. Supply a new card to replace
+  every previous card field, or send `"card": null` to remove it. Moving to
+  another organization or type clears the card unless you supply it again.
+- `title` defaults to the source system. `icon` accepts a built-in asset icon
+  name such as `Monitor`, `ShieldCheck` or `Network`. The default is `Activity`.
+  An unrecognized name displays the generic Layers icon.
+- Use 1–32 unique labels up to 80 characters each. Values can be nonempty
+  single-line text up to 1,024 characters, finite numbers or booleans.
+  Skip unavailable values. Docs displays booleans as Yes or No.
+- The card shows when its content last changed. Identical replays do no
+  writes. Card-only changes are audited without consuming a revision.
+  Restoring an asset revision leaves the current card in place.
 
 ## Identity and moves
 

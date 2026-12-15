@@ -443,3 +443,69 @@ def test_transfer_checks_both_orgs(env, monkeypatch, allowed):
     with pytest.raises(docs_access.UserError, match="unavailable"):
         sync({}, org="org-b")
     assert env.store.rows[assets.ASSETS_TABLE, rid]["organization_id"] == "org-a"
+
+
+def test_integration_card_and_fields_share_identity_and_replay(env):
+    provider(env)
+    card = {"title": "NinjaOne", "icon": "Monitor", "fields": {"Agent": "v2", "Online": False, "Patches": 0}}
+
+    def submit(values, payload):
+        record = {**item(values), "card": payload}
+        return asyncio.run(writes.docs_upsert_records("rmm", [record]))["results"][0]
+
+    values = {"name": "Edge", "hostname": "edge-1"}
+    created = submit(values, card)
+    row = env.store.rows[assets.ASSETS_TABLE, created["record_id"]]
+    assert row["integration_card"]["fields"] == {"Agent": "v2", "Online": "No", "Patches": "0"}
+    original = row["integration_card"].copy()
+    count = env.store.writes
+    assert submit(values, card)["outcome"] == "unchanged"
+    assert env.store.writes == count
+    sync({"primary_ip": "192.0.2.1"})
+    assert row["integration_card"] == original
+    count = len(env.revisions.rows)
+    replacement = {"fields": {"Agent": "v3"}}
+    env.store.fail_audit = True
+    assert submit({}, replacement)["outcome"] == "failed"
+    env.store.fail_audit = False
+    assert submit({}, replacement)["outcome"] == "unchanged"
+    assert row["integration_card"]["title"] == "rmm"
+    assert row["integration_card"]["fields"] == {"Agent": "v3"}
+    assert row["traits"] == {"hostname": "edge-1", "primary_ip": "192.0.2.1"}
+    assert env.store.audits[-1]["metadata"] == {"fields": ["Integration card"], "source": "rmm"}
+    assert "NinjaOne" not in str(env.revisions.rows)
+    assert submit({}, None)["changed"] == ["Integration card"]
+    assert row["integration_card"] is None
+    assert len(env.revisions.rows) == count
+
+
+def test_card_obeys_asset_access_and_does_not_follow_moves(env, docs_roles):
+    provider(env)
+    record = {**item({"name": "Router", "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID},
+                     "flexible-assets"), "card": {"fields": {"Agent": "v2"}}}
+    result = asyncio.run(writes.docs_upsert_records("rmm", [record]))["results"][0]
+    row = env.store.rows[assets.ASSETS_TABLE, result["record_id"]]
+    with pytest.raises(docs_access.UserError):
+        asyncio.run(revision_workflows.docs_update_record("flexible-assets", result["record_id"], {"integration_card": None}))
+    docs_roles.members["role-admin"] = set()
+    row["restricted"] = True
+    record.update(values={}, card=None)
+    assert asyncio.run(writes.docs_upsert_records("rmm", [record]))["failed"] == 1
+    assert row["integration_card"]["fields"] == {"Agent": "v2"}
+    row["restricted"] = False
+    sync({}, "flexible-assets", org="org-b")
+    assert row["integration_card"] is None
+
+
+@pytest.mark.parametrize("invalid", [
+    {"fields": {"API key": "private"}}, {"fields": {"X": {"html": "unsafe"}}},
+    {"fields": {"X": "y"}, "icon": "https://example.org/icon.png"},
+    {"fields": {"X": "y"}, "updated_at": "today"}, {"fields": {}},
+    {"fields": {"Notes": "a" * 1025}}, {"fields": {"Load": float("inf")}},
+])
+def test_invalid_card_rejects_only_its_record_before_writing(env, invalid):
+    provider(env)
+    batch = [{**item({"name": "Bad"}), "card": invalid}, item({"name": "Good"}, sid="43")]
+    result = asyncio.run(writes.docs_upsert_records("rmm", batch))
+    assert [row["outcome"] for row in result["results"]] == ["failed", "created"]
+    assert not any(row.get("name") == "Bad" for row in env.store.rows.values())

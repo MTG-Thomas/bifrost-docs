@@ -898,7 +898,7 @@ workflows:
     path: functions/record_writes.py
     function_name: docs_upsert_records
     type: workflow
-    description: "Sync a batch of configurations and custom assets by source system and source ID."
+    description: "Sync asset fields and optional read-only integration cards by source system and source ID."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]

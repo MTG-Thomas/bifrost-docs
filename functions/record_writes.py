@@ -4,8 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections import Counter, defaultdict
+import math
 import re
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from ipaddress import ip_address
 from typing import Any
@@ -17,6 +18,10 @@ from modules import assets, docs_access, record_journal as journal, revisions
 from modules.asset_traits import compatible_traits, validate_asset
 
 KINDS = assets.KINDS
+PROTECTED_CARD_LABEL = re.compile(
+    r"password|passphrase|secret|token|credential|api[ _-]?key|totp|private[ _-]?key|pre[ _-]?shared[ _-]?key",
+    re.I,
+)
 DATES = {"installed_at", "purchased_at", "warranty_expires_at"}
 
 
@@ -49,6 +54,32 @@ def _date(value: Any, field: str) -> str:
     except ValueError:
         raise UserError(f"{field} must be an ISO date or timestamp") from None
     return parsed.replace(tzinfo=parsed.tzinfo or timezone.utc).astimezone(timezone.utc).isoformat()
+
+
+def _card(value: Any, source: str) -> dict | None:
+    """Accept only display data. The workflow supplies the identity and timestamp."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"title", "icon", "fields"}:
+        raise UserError("Supply a card with fields and optional title and icon")
+    title = _text(value.get("title", source), "card title", 80)
+    icon = _text(value.get("icon", "Activity"), "card icon", 48)
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]*", icon):
+        raise UserError("Use an asset icon name for the card")
+    fields = value.get("fields")
+    if not isinstance(fields, dict) or not 1 <= len(fields) <= 32:
+        raise UserError("Supply 1 to 32 card fields")
+    display = {}
+    for label, raw in fields.items():
+        label = _text(label, "card field label", 80)
+        if label in display or PROTECTED_CARD_LABEL.search(label):
+            raise UserError("Duplicate or protected card field")
+        if isinstance(raw, bool):
+            raw = "Yes" if raw else "No"
+        elif isinstance(raw, int) or (isinstance(raw, float) and math.isfinite(raw)):
+            raw = str(raw)
+        display[label] = _text(raw, "card field value", 1024)
+    return {"title": title, "icon": icon, "fields": display}
 
 
 def _interfaces(value: Any) -> list:
@@ -251,8 +282,18 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
         changed = revisions.changed_fields(kind, before, {**before, **patch})
         if conversion:
             changed.append("Asset type")
-        if before and before["organization_id"] != org:
+        moving = bool(before) and before["organization_id"] != org
+        if moving:
             changed.append("Organization")
+        # A different organization or asset type can have a different audience.
+        # Only carry a card across that boundary when the source resupplies it.
+        if "card" in item or moving or conversion or retype:
+            card = item.get("card")
+            previous = dict(before.get("integration_card") or {})
+            previous.pop("updated_at", None)
+            if card != (previous or None):
+                patch["integration_card"] = {**card, "updated_at": revisions._now()} if card else None
+                changed.append(journal.CARD_LABEL)
         return previous_kind, before, patch, changed
 
     unchanged = {"record_id": rid, "outcome": "unchanged", "changed": []}
@@ -294,7 +335,7 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
         return {"record_id": rid, "outcome": "updated" if before else "created", "changed": changed}
 
 
-@workflow(name="docs_upsert_records", description="Sync a batch of configurations and custom assets by source system and source ID.", category="Bifrost Docs")
+@workflow(name="docs_upsert_records", description="Sync asset fields and optional read-only integration cards by source system and source ID.", category="Bifrost Docs")
 async def docs_upsert_records(source_system: str, records: list[dict[str, Any]]) -> dict[str, Any]:
     await docs_access.require_editor("Syncing records")
     await assets.require_ready()
@@ -310,7 +351,7 @@ async def docs_upsert_records(source_system: str, records: list[dict[str, Any]])
     items, results = {}, [{} for _ in records]
     for index, item in enumerate(records):
         try:
-            if not isinstance(item, dict) or set(item) != {"kind", "organization_id", "source_id", "values"}:
+            if not isinstance(item, dict) or set(item) - {"card"} != {"kind", "organization_id", "source_id", "values"}:
                 raise UserError("Supply kind, organization_id, source_id and values")
             sid = _text(item["source_id"], "source_id")
             results[index] = {"source_id": sid}
@@ -318,6 +359,8 @@ async def docs_upsert_records(source_system: str, records: list[dict[str, Any]])
                 raise UserError("Organization unavailable")
             if not isinstance(item["kind"], str) or item["kind"] not in KINDS or not isinstance(item["values"], dict):
                 raise UserError("Expected a configuration or custom asset and a values object")
+            if "card" in item:
+                item = {**item, "card": _card(item["card"], source)}
             if "flexible_asset_type_id" in item["values"]:
                 type_id = _text(item["values"]["flexible_asset_type_id"], "asset type")
                 item = {**item, "values": {**item["values"], "flexible_asset_type_id": type_id}}

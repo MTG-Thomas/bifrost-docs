@@ -13,6 +13,7 @@ from modules.asset_traits import public_trait_keys
 
 JOURNAL = "docs-record-writes"
 AUDIT = "docs-audit-events"
+CARD_LABEL = "Integration card"
 
 
 def key(*parts: str) -> str:
@@ -60,9 +61,11 @@ async def finish(org: str, kind: str, record_id: str, operation: dict, current: 
                 if await tables.delete_document(previous_table, record_id, scope=operation["revision"]["organization_id"]) is False:
                     raise UserError("Retry the interrupted conversion.")
         # Distinct IDs make both effects idempotent even on lost acknowledgements.
-        await tables.upsert(revisions.REVISIONS_TABLE, key("revision", token), operation["revision"], scope=operation["revision"]["organization_id"])
+        if not operation.get("audit_only"):
+            revision = operation["revision"]
+            await tables.upsert(revisions.REVISIONS_TABLE, key("revision", token), revision, scope=revision["organization_id"])
+            await revisions._prune(revision["kind"], record_id, revision["organization_id"])
         await tables.upsert(AUDIT, key("audit", token), operation["audit"], scope=org)
-        await revisions._prune(operation["revision"]["kind"], record_id, operation["revision"]["organization_id"])
     elif current.get("docs_write_id") != operation["previous"]:
         raise UserError("An interrupted change needs review before this record can be written.")
     await tables.delete_document(JOURNAL, key("pending", record_id), scope=org)
@@ -92,6 +95,8 @@ async def commit(kind: str, org: str, record_id: str, prior: dict, patch: dict,
         audit_fields.extend(f"traits.{k}" for k in sorted(keys) if old.get(k) != new.get(k) or (k in old) != (k in new))
     operation = {
         "token": token, "previous": prior.get("docs_write_id"),
+        # Source telemetry must not evict restorable edits from the 50-entry history.
+        "audit_only": changed == [CARD_LABEL],
         "previous_table": (revisions.tracked(previous_kind)[0]
                            if previous_kind != kind and revisions.tracked(previous_kind)[0] != table else None),
         "revision": {
@@ -111,12 +116,16 @@ async def commit(kind: str, org: str, record_id: str, prior: dict, patch: dict,
         "record_id": record_id, "created_at": now, "payload": operation,
     }, id=key("pending", record_id), scope=org)
     data = {**assets.asset_fields(kind, patch), "docs_write_id": token}
-    if kind == "configurations" and action != "create" and "restricted" not in patch:
-        data["restricted"] = prior.get("restricted", False)
+    if kind == "configurations" and action != "create":
+        # The legacy adapter supplies create defaults even for a card-only patch.
+        if "traits" not in patch:
+            data.pop("traits", None)
+        if "restricted" not in patch:
+            data["restricted"] = prior.get("restricted", False)
     if prior and kind in assets.KINDS and data.get("flexible_asset_type_id", prior.get("flexible_asset_type_id")) != prior.get("flexible_asset_type_id"):
         retained = {
             "organization_id", "source_system", "source_id", "source_updated_at", "archived", "restricted",
-            "name", "is_enabled", "flexible_asset_type_id", "docs_write_id", *revisions.tracked(kind)[1],
+            "name", "is_enabled", "flexible_asset_type_id", "docs_write_id", "integration_card", *revisions.tracked(kind)[1],
         }
         data.update({field: None for field in prior if field not in retained})
     if action == "create":

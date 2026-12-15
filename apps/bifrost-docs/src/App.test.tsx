@@ -1565,6 +1565,29 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.query.mock.calls.filter(([table]) => table === "docs-documents" || table === "docs-document-folders").every(([, options]) => options.limit === 1 || options.limit === 100 || options.skip_count === true)).toBe(true);
   });
 
+  it("shows the sync card alongside editable asset fields and treats its values as text", async () => {
+    mocks.get.mockImplementation(async (table: string) => table === "docs-assets"
+      ? { id: "asset-1", data: {
+        name: "Front desk", organization_id: "org-1", flexible_asset_type_id: "type-1", source_system: "ninjaone",
+        traits: { hostname: "desk-01" },
+        integration_card: {
+          title: "NinjaOne", icon: "Monitor", updated_at: "2026-12-15T15:00:00Z",
+          fields: { Agent: "v2", Patches: "0", Status: "<b>Offline</b>" },
+        },
+      } }
+      : { id: "type-1", data: { name: "Workstation" } });
+    renderApp("/org/org-1/assets/type-1/asset-1");
+    const card = await screen.findByRole("region", { name: "NinjaOne" });
+    expect(screen.getByText("desk-01")).toBeVisible();
+    expect(within(card).getByText("Synced from ninjaone")).toBeVisible();
+    expect(within(card).getByText("v2")).toBeVisible();
+    expect(within(card).getByText("0")).toBeVisible();
+    expect(within(card).getByText("<b>Offline</b>")).toBeVisible();
+    expect(card.querySelector("time")).toHaveAttribute("datetime", "2026-12-15T15:00:00.000Z");
+    expect(card.querySelector(".lucide-monitor")).toBeInTheDocument();
+    expect(within(card).queryByRole("textbox")).toBeNull();
+  });
+
   it("renders imported asset references as readable names rather than source JSON", async () => {
     mocks.get.mockImplementation(async (table: string) => table === "docs-assets"
       ? { id: "asset-1", data: { name: "Directory", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { servers: { type: "Configurations", values: [{ id: 12, name: "Domain controller" }, { id: 13, name: "Backup server" }] } } } }

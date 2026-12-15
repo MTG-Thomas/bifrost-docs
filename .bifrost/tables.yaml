@@ -2483,6 +2483,8 @@ tables:
         type: string
       - name: name
         type: string
+      - name: integration_card
+        type: json
       - name: traits
         type: json
       - name: secret_fields

@@ -30,6 +30,7 @@ import { BfActionMenu } from "./components/bifrost/BfActionMenu";
 import { DocumentBreadcrumbs, DocumentReaderLayout, relativeTime } from "./components/wiki/DocumentReader";
 import { type ReaderHeading } from "./lib/document-html";
 import { FolderOverview } from "./components/wiki/FolderOverview";
+import { IntegrationCard } from "./components/records/IntegrationCard";
 import { LinkedTraitValue, PropertySection, RecordCrumbs, RecordLayout, safeHref, type PropertyRow } from "./components/records/RecordSheet";
 import { DocumentDetails, useDocumentDetails } from "./components/wiki/DocumentDetails";
 import { DocumentEditorShell } from "./components/wiki/DocumentEditorShell";
@@ -852,7 +853,8 @@ function FlexibleAssetSheet({ row, organizationId, canManage }: { row: Row; orga
   }
   return <>
     {sections.filter(section => section.rows.length).map((section, index) => <PropertySection key={`${section.title}-${index}`} title={section.title} icon={index === 0 ? Layers : undefined} rows={section.rows} />)}
-    {!Object.keys(traits).length && <PropertySection title="Details" icon={Layers}><p className="record-section__empty">This asset has no recorded fields.</p></PropertySection>}
+    <IntegrationCard card={row.integration_card} source={row.source_system} />
+    {!Object.keys(traits).length && !row.integration_card && <PropertySection title="Details" icon={Layers}><p className="record-section__empty">This asset has no recorded fields.</p></PropertySection>}
     {typeId === CONFIGURATION_ASSET_TYPE_ID && <AttachedPasswords row={row} organizationId={organizationId} resourceType="configurations" canManage={canManage} />}
     {unavailable > 0 && <div className="record-callout" role="note"><span><strong>{unavailable} protected field{unavailable === 1 ? "" : "s"} cannot be revealed here</strong>{refIds.length ? "Your access does not include these passwords, or they were removed." : "Their values arrive with the next IT Glue sync."}</span></div>}
   </>;
