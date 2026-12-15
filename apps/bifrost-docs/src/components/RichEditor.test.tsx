@@ -33,12 +33,17 @@ describe("RichEditor", () => {
 
   it("keeps advanced formatting discoverable in a compact phone menu", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
-    render(<RichEditor label="Content" value="<p>Mobile draft</p>" onChange={vi.fn()} onImageUpload={vi.fn()} />);
+    render(<RichEditor label="Content" authoredHtml value="<p>Mobile draft</p>" onChange={vi.fn()} onImageUpload={vi.fn()} />);
     const more = await screen.findByRole("button", { name: "More formatting" });
     expect(more).toHaveTextContent("More");
+    const toolbar = screen.getByRole("toolbar", { name: "Formatting" });
+    expect(Array.from(toolbar.querySelectorAll("button")).at(-1)).toBe(more);
+    expect(screen.queryByRole("button", { name: "Paste HTML" })).toBeNull();
     expect(screen.getByRole("button", { name: "Bold" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Insert table" })).not.toBeInTheDocument();
     fireEvent.click(more);
+    expect(screen.getByRole("menuitem", { name: "Paste HTML" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Code view" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "Insert table" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "Insert image" })).toBeVisible();
     fireEvent.keyDown(screen.getByRole("menuitem", { name: "Insert table" }), { key: "Escape" });
@@ -68,6 +73,32 @@ describe("RichEditor", () => {
     act(resize);
     expect(screen.queryByRole("button", { name: "More formatting" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add row" })).toBeVisible();
+  });
+
+  it("keeps native formatting through Code view, reload and the reader", async () => {
+    const article = '<div style="background:#213858;padding:16px;position:fixed"><h2 style="color:white">Access</h2></div>'
+      + '<table><tbody><tr><td style="padding:8px"><span style="background:#d5f3e4;border-radius:6px">Ready</span></td></tr></tbody></table>'
+      + '<pre style="background:#1b2738;color:white"><code>Example</code></pre>';
+    const change = vi.fn();
+    const open = vi.fn();
+    const view = render(<RichEditor authoredHtml label="Content" value={article} onChange={change} onHtmlOpenChange={open} />);
+    await waitFor(() => expect(view.container.querySelector(".ProseMirror h2")).toHaveTextContent("Access"));
+    const surface = view.container.querySelector(".ProseMirror")!;
+    expect(surface.querySelector("div[style]")).toHaveStyle({ paddingTop: "16px" });
+    expect(surface.querySelector("mark")).toBeNull();
+    expect(surface.querySelector("td span")).toHaveStyle({ borderRadius: "6px" });
+    fireEvent.click(screen.getByRole("button", { name: "Code view" }));
+    expect(open).toHaveBeenCalledWith(true);
+    expect(view.container.querySelector(".html-result pre")).toHaveStyle({ backgroundColor: "rgb(27, 39, 56)" });
+    expect(view.container.querySelector(".html-result")?.innerHTML).not.toContain("position:");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(open).toHaveBeenLastCalledWith(false);
+    expect(change).not.toHaveBeenCalled();
+    const saved = (surface as HTMLElement & { editor: { getHTML(): string } }).editor.getHTML();
+    view.unmount();
+    const reader = render(<RichContent authoredHtml html={saved} organizationId="org" />);
+    await waitFor(() => expect(reader.container.querySelector(".rich-content div[style]")).toHaveStyle({ paddingTop: "16px" }));
+    expect(reader.container.querySelector("td span")).toHaveStyle({ borderRadius: "6px" });
   });
 
   it("renders the toolbar and initial content", async () => {
@@ -239,7 +270,7 @@ describe("RichEditor", () => {
 
   it("keeps staged new-document image references when other content updates", async () => {
     const onChange = vi.fn();
-    render(<RichEditor label="Content" value={'<p>Draft</p><img src="bifrost-pending:stage-image-1" alt="Staged">'} onChange={onChange} />);
+    render(<RichEditor label="Content" authoredHtml value={'<p>Draft</p><img src="bifrost-pending:stage-image-1" alt="Staged">'} onChange={onChange} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Insert table" }));
     await waitFor(() => expect(String(onChange.mock.calls.at(-1)?.[0])).toContain("bifrost-pending:stage-image-1"));

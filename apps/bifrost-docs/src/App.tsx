@@ -304,6 +304,7 @@ function DocumentEditMode({ row, onClose, onSaved }: { row: Row; onClose: () => 
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
   const updateDocument = useWorkflowMutation(documentMutationRefs.update);
   const [imageBusy, setImageBusy] = useState(false);
+  const [htmlOpen, setHtmlOpen] = useState(false);
   const uploadImage = useImageUploader(organizationId, row.id, Boolean(row.restricted));
   const warning = sourceSyncWarning(row.source_system);
   const details = useDocumentDetails(row);
@@ -318,10 +319,10 @@ function DocumentEditMode({ row, onClose, onSaved }: { row: Row; onClose: () => 
       onSaved(); onClose();
     } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this document." : errorText(saveError)); setSaving(false); }
   }
-  return <DocumentEditorShell imageBusy={imageBusy} heading="Editing" title={values.title} onTitleChange={title => setValues(current => ({ ...current, title }))} dirty={dirty} saving={saving} saveLabel="Save" onSave={() => void save()} onCancel={onClose}
+  return <DocumentEditorShell htmlOpen={htmlOpen} imageBusy={imageBusy} heading="Editing" title={values.title} onTitleChange={title => setValues(current => ({ ...current, title }))} dirty={dirty} saving={saving} saveLabel="Save" onSave={() => void save()} onCancel={onClose}
     notices={<>{warning && <BfAlert tone="warning" title="Synced from IT Glue">{warning}</BfAlert>}{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</>}
     properties={<><DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={folderId => setValues(current => ({ ...current, folderId }))} label="Folder" />{details.editor}</>}
-    editor={<RichEditor onImageBusyChange={setImageBusy} label="Document content" organizationId={organizationId} value={values.content} onChange={content => setValues(current => ({ ...current, content }))} onImageUpload={uploadImage} />} />;
+    editor={<RichEditor authoredHtml={row.source_system === "bifrost"} onHtmlOpenChange={setHtmlOpen} onImageBusyChange={setImageBusy} label="Document content" organizationId={organizationId} value={values.content} onChange={content => setValues(current => ({ ...current, content }))} onImageUpload={uploadImage} />} />;
 }
 function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; row: Row; onClose: () => void; onSaved: () => void }) {
   const [values, setValues] = useState(() => initialValues(row)); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
@@ -377,6 +378,7 @@ function NewDocument() {
   const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
   const deleteAttachment = useWorkflowMutation(attachmentWorkflowRefs.delete);
   const [imageBusy, setImageBusy] = useState(false);
+  const [htmlOpen, setHtmlOpen] = useState(false);
   const pendingImages = useRef(new Map<string, File>());
   const [searchParams] = useSearchParams();
   const [title, setTitle] = useState("");
@@ -432,10 +434,10 @@ function NewDocument() {
   }
   const creating = create.loading || updateDraft.loading || ensureGrant.loading || registerAttachment.loading;
   const dirty = details.dirty || Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim() || /<img\b/i.test(content) || folderId !== (searchParams.get("folder") ?? ""));
-  return <DocumentEditorShell imageBusy={imageBusy} heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
+  return <DocumentEditorShell htmlOpen={htmlOpen} imageBusy={imageBusy} heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
     notices={<>{!orgId && <CreationOrganizationField target={target} />}<p className="wiki-editor__note">Drafts stay inside {target.selected?.name || "the selected organization"} until a Bifrost Docs Administrator publishes them.</p>{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}</>}
     properties={<><DocumentFolderField organizationId={draftOrganizationId} value={folderId} onValueChange={setFolderId} label="Folder" />{details.editor}</>}
-    editor={<RichEditor onImageBusyChange={setImageBusy} label="Document content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={draftOrganizationId} placeholder="Start writing, or paste from Word…" />} />;
+    editor={<RichEditor authoredHtml onHtmlOpenChange={setHtmlOpen} onImageBusyChange={setImageBusy} label="Document content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={draftOrganizationId} placeholder="Start writing, or paste from Word…" />} />;
 }
 
 type BulkArchiveResult = {
@@ -1155,7 +1157,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
     </div></>}
     details={<DocumentDetails row={record.row} />}
     notices={<>{isNativeDraft && !mayPublish && <div className="wiki-doc__notice"><BfAlert tone="info" title="Publishing requires Bifrost Docs Editor access">An Editor or Administrator can publish this draft.</BfAlert></div>}{actionError && <div className="wiki-doc__notice"><BfAlert tone="danger" title="Document action failed">{actionError}</BfAlert></div>}</>}
-    body={!documentContent ? <p className="muted">This document has no content yet.</p> : looksLikeHtml(documentContent) ? <RichContent key={`${viewerId}:${record.row.id}`} html={documentContent} title={documentName} organizationId={parentOrganizationId} onHeadings={setOutline} /> : <DocumentBody content={documentContent} />}
+    body={!documentContent ? <p className="muted">This document has no content yet.</p> : looksLikeHtml(documentContent) ? <RichContent key={`${viewerId}:${record.row.id}`} html={documentContent} title={documentName} organizationId={parentOrganizationId} authoredHtml={!imported} onHeadings={setOutline} /> : <DocumentBody content={documentContent} />}
     outline={outline}
     supporting={<><Attachments presentation="panel" record={record.row} parentType="documents" canAttach canManage={canWrite} isAdmin={isAdmin} /><RelatedItems presentation="panel" parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType="documents" canManage={canManageRecord} /></>}
   /> : null;

@@ -13,6 +13,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { files } from "bifrost";
 import { tables } from "@/lib/data";
 import {
+  ClipboardPaste, CodeXml,
   Bold,
   Code,
   Columns3,
@@ -41,6 +42,8 @@ import {
 import { cn } from "@/lib/ds-utils";
 import { duplicatesInlineImage, loadPastedImageFile, preparePastedHtml } from "@/lib/pasted-images";
 import { richImageError } from "@/lib/rich-image";
+import { createAuthoredHtml } from "@/lib/authored-html";
+import { AuthoredHtmlControls } from "./AuthoredHtmlControls";
 import { BfActionMenu } from "./bifrost/BfActionMenu";
 
 const MANAGED_IMAGE_REFERENCE = /^bifrost-(?:attachment|pending):[^\s"'<>]+$/;
@@ -141,7 +144,7 @@ function ToolButton({
   );
 }
 
-function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }: { editor: Editor; onImageUpload?: (file: File) => Promise<string>; imageBusy: boolean; imageError: string; onInsertFile: (file: File) => void }) {
+function Toolbar({ openHtml, editor, onImageUpload, imageBusy, imageError, onInsertFile }: { openHtml?: (mode: "paste" | "code") => void; editor: Editor; onImageUpload?: (file: File) => Promise<string>; imageBusy: boolean; imageError: string; onInsertFile: (file: File) => void }) {
   const toolbar = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState(() => window.matchMedia?.("(max-width: 640px)").matches ? 5 : Infinity);
   function pickImage() {
@@ -199,6 +202,10 @@ function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }:
     { label: "Add row", icon: Rows3, run: () => editor.chain().focus().addRowAfter().run() },
     { label: "Add column", icon: Columns3, run: () => editor.chain().focus().addColumnAfter().run() },
     { label: "Delete table", icon: Trash2, run: () => editor.chain().focus().deleteTable().run() },
+    ...(openHtml ? [
+      { label: "Paste HTML", icon: ClipboardPaste, separatorBefore: true, disabled: imageBusy, run: () => openHtml("paste") },
+      { label: "Code view", icon: CodeXml, disabled: imageBusy, run: () => openHtml("code") },
+    ] : []),
     ...(onImageUpload ? [{ label: imageBusy ? "Uploading image…" : "Insert image", icon: ImageIcon, run: pickImage }] : []),
   ];
   const commandCount = commands.length;
@@ -227,10 +234,11 @@ function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }:
     return () => { observer.disconnect(); window.removeEventListener("resize", update); };
   }, [commandCount, dividerCount]);
   const priority = ["Bold", "Italic", "Heading 2", "Bulleted list", "Set link", "Insert image",
-    "Task list", "Numbered list", "Highlight", "Undo", "Redo", "Heading 3", "Insert table", "Callout",
+    "Task list", "Numbered list", "Highlight", "Undo", "Redo", "Heading 3", "Insert table", "Callout", "Paste HTML", "Code view",
     "Insert video", "Quote", "Strikethrough", "Inline code", "Heading 1", "Heading 4", "Remove link"];
   const compact = Number.isFinite(capacity);
-  const core = new Set(priority.filter(label => commands.some(command => command.label === label)).slice(0, capacity));
+  const ranked = [...priority, ...commands.map(command => command.label).filter(label => !priority.includes(label))];
+  const core = new Set(ranked.filter(label => commands.some(command => command.label === label)).slice(0, capacity));
   const visible = compact ? commands.filter(command => core.has(command.label)) : commands;
   const advanced = commands.filter(command => !core.has(command.label));
 
@@ -246,14 +254,16 @@ function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }:
         { label: "Purple", value: "#9654ce" }, { label: "Orange", value: "#bc6218" },
       ].map(item => ({ ...item, icon: <span aria-hidden="true" style={{ color: item.value || "inherit" }}>●</span> }))}
         onSelect={value => value ? editor.chain().focus().setColor(value).run() : editor.chain().focus().unsetColor().run()} />
-      {compact && <BfActionMenu label="More formatting" triggerLabel="More" items={advanced.map(command => ({ value: command.label, label: command.label, icon: <command.icon size={16} />, disabled: command.disabled, separatorBefore: command.separatorBefore }))}
+      {compact && advanced.length > 0 && <span style={{ marginLeft: "auto", display: "inline-flex" }}>
+        <BfActionMenu label="More formatting" triggerLabel="More" items={advanced.map(command => ({ value: command.label, label: command.label, icon: <command.icon size={16} />, disabled: command.disabled, separatorBefore: command.separatorBefore }))}
         onSelect={value => {
           const command = advanced.find(item => item.label === value);
           if (!command) return;
           // File pickers keep the user gesture; editor commands restore the saved selection after the menu closes.
           if (value === "Insert image") command.run();
           else requestAnimationFrame(() => { if (!editor.isDestroyed) command.run(); });
-        }} />}
+        }} />
+      </span>}
     </div>
     {videoError && <p className="rich-image-error" role="alert">{videoError}</p>}
     {imageError && <p className="rich-image-error" role="alert">{imageError}</p>}
@@ -268,6 +278,8 @@ export function RichEditor({
   onImageUpload,
   onImageBusyChange,
   organizationId,
+  authoredHtml = false,
+  onHtmlOpenChange,
 }: {
   label: string;
   value: string;
@@ -276,7 +288,11 @@ export function RichEditor({
   onImageUpload?: (file: File) => Promise<string>;
   onImageBusyChange?: (busy: boolean) => void;
   organizationId?: string;
+  authoredHtml?: boolean;
+  onHtmlOpenChange?: (open: boolean) => void;
 }) {
+  const [htmlTools] = useState(() => authoredHtml ? createAuthoredHtml() : null);
+  const [sourceMode, setSourceMode] = useState<"paste" | "code" | null>(null);
   const previewMap = useRef(new Map<string, string>());
   const objectUrls = useRef(new Set<string>());
   const hydrationVersion = useRef(0);
@@ -310,7 +326,15 @@ export function RichEditor({
     if (preview && objectUrls.current.delete(preview)) revokeObjectUrl(preview);
     previewMap.current.delete(reference);
   };
-  const initialContent = editorHtmlForManagedImages(value, previewMap.current);
+  function imageSource(reference: string) {
+    if (!MANAGED_IMAGE_REFERENCE.test(reference)) return reference;
+    const preview = previewMap.current.get(reference) ?? imagePlaceholder(reference);
+    previewMap.current.set(reference, preview);
+    return preview;
+  }
+  function parseHtml(activeEditor: Editor, html: string) {
+    return htmlTools ? htmlTools.parse(activeEditor, html, imageSource) : editorHtmlForManagedImages(html, previewMap.current);
+  }
   const insertImageFiles = async (view: Editor["view"], files: File[]) => {
     const upload = uploadRef.current;
     if (!upload || !files.length) return;
@@ -390,6 +414,7 @@ export function RichEditor({
       extensions: [
         StarterKit.configure({ link: false, heading: { levels: [1, 2, 3, 4] } }),
         ...sopFormatting,
+        ...(htmlTools?.extensions ?? []),
         VideoEmbed,
         TiptapLink.configure({ openOnClick: false }),
         Image.configure({ inline: false }),
@@ -399,7 +424,10 @@ export function RichEditor({
         TableCell,
         Placeholder.configure({ placeholder }),
       ],
-      content: initialContent,
+      content: htmlTools ? "" : editorHtmlForManagedImages(value, previewMap.current),
+      onBeforeCreate: ({ editor: active }) => {
+        if (htmlTools) active.options.content = htmlTools.parse(active, value, imageSource).toJSON();
+      },
       editable: true,
       immediatelyRender: false,
       onUpdate: ({ editor: updated }) => {
@@ -436,7 +464,7 @@ export function RichEditor({
     }
     if (serializedManagedImageHtml(editor.getHTML(), previewMap.current, transientPasteSources.current) !== value && !editor.isFocused) {
       suppressUpdate.current = true;
-      editor.commands.setContent(editorHtmlForManagedImages(value, previewMap.current), { emitUpdate: false });
+      editor.chain().setMeta("addToHistory", false).setContent(parseHtml(editor, value), { emitUpdate: false }).run();
       suppressUpdate.current = false;
     }
     const currentReferences = managedImageReferences(value);
@@ -526,8 +554,19 @@ export function RichEditor({
       <span className="rich-editor-label" id="rich-editor-label">
         {label}
       </span>
-      <Toolbar editor={editor} onImageUpload={onImageUpload} imageBusy={imageBusy} imageError={imageError} onInsertFile={(file) => { void insertImageFiles(editor.view, [file]); }} />
-      <EditorContent editor={editor} aria-labelledby="rich-editor-label" />
+      {!sourceMode && <Toolbar openHtml={htmlTools ? mode => {
+        setSourceMode(mode);
+        onHtmlOpenChange?.(true);
+      } : undefined} editor={editor} onImageUpload={onImageUpload} imageBusy={imageBusy} imageError={imageError} onInsertFile={(file) => { void insertImageFiles(editor.view, [file]); }} />}
+      {htmlTools && sourceMode && <AuthoredHtmlControls
+        mode={sourceMode}
+        getSource={() => serializedManagedImageHtml(editor.getHTML(), previewMap.current, transientPasteSources.current)}
+        renderPreview={(html) => htmlTools.preview(editor, html)}
+        onInsert={(html) => editor.commands.insertContent(htmlTools.parse(editor, html, imageSource).content.toJSON() ?? [])}
+        onReplace={(html) => editor.commands.setContent(parseHtml(editor, html))}
+        onClose={() => { setSourceMode(null); onHtmlOpenChange?.(false); editor.commands.focus(); }}
+      />}
+      <div hidden={Boolean(sourceMode)}><EditorContent editor={editor} aria-labelledby="rich-editor-label" /></div>
     </div>
   );
 }
