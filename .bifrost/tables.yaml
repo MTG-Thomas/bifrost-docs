@@ -2483,6 +2483,8 @@ tables:
         type: string
       - name: name
         type: string
+      - name: integration_cards
+        type: json
       - name: integration_card
         type: json
       - name: integration_card_search
@@ -2640,6 +2642,36 @@ tables:
       - name: unsectioned
         type: json
       - name: default_section_id
+        type: string
+    policies:
+    - *asset003
+  1d8238a6-d6b3-41e8-9501-9adf9e3667ee:
+    id: 1d8238a6-d6b3-41e8-9501-9adf9e3667ee
+    name: docs-integration-sources
+    description: Private provider-managed display-name and icon overrides for discovered integration sources.
+    schema:
+      columns:
+      - name: source_key
+        type: string
+      - name: name
+        type: string
+      - name: icon
+        type: string
+    policies:
+    - *asset003
+  392b2c70-0fb4-4eec-b7bc-c15f6e71c3ae:
+    id: 392b2c70-0fb4-4eec-b7bc-c15f6e71c3ae
+    name: docs-asset-source-links
+    description: Secondary integration identities linked to existing assets. Only sync workflows manage these bindings.
+    schema:
+      columns:
+      - name: organization_id
+        type: string
+      - name: source_system
+        type: string
+      - name: source_id
+        type: string
+      - name: record_id
         type: string
     policies:
     - *asset003
