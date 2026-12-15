@@ -142,6 +142,7 @@ async def docs_search_catalog(
                 order_by="updated_at",
                 order_dir="desc",
                 limit=limit_per_type,
+                skip_count=True,
             )
             for row in page.documents:
                 row_id = str(row.id)

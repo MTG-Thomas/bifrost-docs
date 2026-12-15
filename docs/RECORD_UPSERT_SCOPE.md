@@ -63,7 +63,7 @@ Fix invalid inputs before retrying. Never dispatch a child workflow for each dev
 
 ## Integration cards
 
-Each synced asset can show one read-only card from its source. Use `values`
+Each asset can show one read-only card per integration. Use `values`
 for editable device fields and `card.fields` for information you want to show
 without adding fields to the asset type. Both are written together. Anyone
 who can read the asset can read its card. Select public display values explicitly
@@ -79,13 +79,14 @@ asset's access rules. The per-type browse filter still searches names.
   with `"values": {}` and the complete card. Creation still requires a name
   and any fields required by the asset type.
 - Omit `card` to keep it on ordinary updates. Supply a new card to replace
-  every previous card field, or send `"card": null` to remove it. Moving to
-  another organization or type clears the card unless you supply it again.
+  that integration's previous fields, or send `"card": null` to remove just its
+  card. Moving to another organization or type clears all cards. The primary
+  source can supply its own replacement in the same write.
 - `title` defaults to the source system. `icon` accepts a built-in asset icon
   name such as `Monitor`, `ShieldCheck` or `Network`. The default is `Activity`.
-  An unrecognized name displays the generic Layers icon. NinjaOne sources
-  (`ninjaone` or a suffix separated by a dash or underscore) use the bundled
-  NinjaOne icon. Other sources use the chosen icon.
+  Provider administrators can set shared branding in Integration sources.
+  A change applies to existing cards and dashboard tiles on their next load.
+  Workflows should never send image data or remote image URLs.
 - Use 1–32 unique labels up to 80 characters each. Values can be nonempty
   single-line text up to 1,024 characters, finite numbers or booleans.
   Skip unavailable values. Docs displays booleans as Yes or No.
@@ -102,6 +103,42 @@ classes. Pass IDs as strings. Source names are normalized to lowercase.
 Native Docs and IT Glue identities are reserved. Duplicate IDs in the same
 batch and ambiguous legacy matches fail. Names, IPs and serial numbers do not
 identify records.
+
+### Attach a second integration
+
+Use the Docs `record_id` returned by the primary sync or an existing verified
+mapping. Send it on the first write together with a card. For example, the
+backup workflow can attach to the device created by NinjaOne above.
+
+```python
+input_data = {
+    "source_system": "backup",
+    "records": [{
+        "source_id": "agent-43",
+        "record_id": ninjaone_result["record_id"],
+        "organization_id": acme_id,
+        "kind": "configurations",
+        "values": {},
+        "card": {"fields": {"last_result": {"display": "Last backup", "value": "Success"}}},
+    }],
+}
+```
+
+Subsequent batches can omit `record_id`. Docs checks the original source pair
+first, then looks up secondary identities by ID in a private table. Cards stay
+in the asset JSON. Removing a card keeps the match for future syncs. A retry
+after an interrupted link uses the same asset. A conflicting record ID, second
+ID for the same integration on that asset, or missing linked target fails.
+A secondary source can update allowed fields but cannot move or retype the
+asset. After an organization move the old secondary link fails closed and
+requires review. Without a known match or explicit target, normal create rules
+apply. Never guess a target from similar inventory fields.
+
+The source key is supplied by the trusted provider workflow. It identifies a
+feed and grants no permissions. Keep source keys stable and free of customer
+or secret information. Display names and icons are shared across organizations.
+
+### Primary source updates
 
 Supply the current organization and kind on every sync. A new record requires a
 name. A later payload can supply just changed values. An empty values object can

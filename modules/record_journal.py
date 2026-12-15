@@ -126,7 +126,7 @@ async def commit(kind: str, org: str, record_id: str, prior: dict, patch: dict,
         retained = {
             "organization_id", "source_system", "source_id", "source_updated_at", "archived", "restricted",
             "name", "is_enabled", "flexible_asset_type_id", "docs_write_id", "integration_card",
-            "integration_card_search", *revisions.tracked(kind)[1],
+            "integration_cards", "integration_card_search", *revisions.tracked(kind)[1],
         }
         data.update({field: None for field in prior if field not in retained})
     if action == "create":

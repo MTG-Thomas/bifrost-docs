@@ -22,9 +22,9 @@ class RecordTables:
     def audits(self):
         return [data for (table, _), data in self.rows.items() if table == journal.AUDIT]
 
-    async def query(self, table, where, limit, **_):
+    async def query(self, table, limit, where=None, document_ids=None, **_):
         rows = [SimpleNamespace(id=k, data=dict(data)) for (t, k), data in self.rows.items()
-                if t == table and all(data.get(f) in v["in"] if isinstance(v, dict) else data.get(f) == v for f, v in where.items())]
+                if t == table and (document_ids is None or k in document_ids) and all(data.get(f) in v["in"] if isinstance(v, dict) else data.get(f) == v for f, v in (where or {}).items())]
         return SimpleNamespace(documents=rows[:limit])
 
     async def upsert(self, table, row_id, data, **_):
@@ -456,30 +456,30 @@ def test_integration_card_and_fields_share_identity_and_replay(env):
     values = {"name": "Edge", "hostname": "edge-1"}
     created = submit(values, card)
     row = env.store.rows[assets.ASSETS_TABLE, created["record_id"]]
-    assert row["integration_card"]["fields"]["agent_version"] == {"display": "Agent version", "value": "v2"}
+    assert row["integration_cards"]["rmm"]["fields"]["agent_version"] == {"display": "Agent version", "value": "v2"}
     assert "agent_version · Agent version: v2" in row["integration_card_search"]
     assert "Online: No" in row["integration_card_search"]
     assert "Patches: 0" in row["integration_card_search"]
-    original = row["integration_card"].copy()
+    original = row["integration_cards"]["rmm"].copy()
     count = env.store.writes
     assert submit(values, card)["outcome"] == "unchanged"
     assert env.store.writes == count
     sync({"primary_ip": "192.0.2.1"})
-    assert row["integration_card"] == original
+    assert row["integration_cards"]["rmm"] == original
     count = len(env.revisions.rows)
     replacement = {"fields": {"Agent": "v3"}}
     env.store.fail_audit = True
     assert submit({}, replacement)["outcome"] == "failed"
     env.store.fail_audit = False
     assert submit({}, replacement)["outcome"] == "unchanged"
-    assert row["integration_card"]["title"] == "rmm"
-    assert row["integration_card"]["fields"]["Agent"]["value"] == "v3"
+    assert row["integration_cards"]["rmm"]["title"] == "rmm"
+    assert row["integration_cards"]["rmm"]["fields"]["Agent"]["value"] == "v3"
     assert "v2" not in row["integration_card_search"]
     assert row["traits"] == {"hostname": "edge-1", "primary_ip": "192.0.2.1"}
     assert env.store.audits[-1]["metadata"] == {"fields": ["Integration card"], "source": "rmm"}
     assert "NinjaOne" not in str(env.revisions.rows)
     assert submit({}, None)["changed"] == ["Integration card"]
-    assert row["integration_card"] is None
+    assert row["integration_cards"] is None
     assert row["integration_card_search"] is None
     assert len(env.revisions.rows) == count
 
@@ -496,10 +496,10 @@ def test_card_obeys_asset_access_and_does_not_follow_moves(env, docs_roles):
     row["restricted"] = True
     record.update(values={}, card=None)
     assert asyncio.run(writes.docs_upsert_records("rmm", [record]))["failed"] == 1
-    assert row["integration_card"]["fields"]["Agent"]["value"] == "v2"
+    assert row["integration_cards"]["rmm"]["fields"]["Agent"]["value"] == "v2"
     row["restricted"] = False
     sync({}, "flexible-assets", org="org-b")
-    assert row["integration_card"] is None
+    assert row["integration_cards"] is None
     assert row["integration_card_search"] is None
 
 
@@ -517,3 +517,186 @@ def test_invalid_card_rejects_only_its_record_before_writing(env, invalid):
     result = asyncio.run(writes.docs_upsert_records("rmm", batch))
     assert [row["outcome"] for row in result["results"]] == ["failed", "created"]
     assert not any(row.get("name") == "Bad" for row in env.store.rows.values())
+
+
+def linked_item(sid, rid=None, version="1", **kwargs):
+    record = item({}, sid=sid, **kwargs)
+    record["card"] = {"fields": {"Version": version}} if version is not None else None
+    if rid:
+        record["record_id"] = rid
+    return record
+
+
+def submit_record(source, record):
+    return asyncio.run(writes.docs_upsert_records(source, [record]))["results"][0]
+
+
+def test_secondary_sources_share_an_asset_and_preserve_original_matching(env):
+    provider(env)
+    original = {**linked_item("42"), "values": {"name": "Workstation", "hostname": "pc"}}
+    rid = submit_record("rmm", original)["record_id"]
+    asset = env.store.rows[assets.ASSETS_TABLE, rid]
+    timestamp = asset["source_updated_at"]
+    assert submit_record("edr", linked_item("42", rid))["record_id"] == rid
+    assert submit_record("backup", linked_item("18", rid, "2"))["record_id"] == rid
+    assert asset["source_system"] == "rmm" and asset["source_id"] == "42"
+    assert asset["source_updated_at"] == timestamp
+    assert set(asset["integration_cards"]) == {"rmm", "edr", "backup"}
+    assert all(key in asset["integration_card_search"] for key in ("rmm", "edr", "backup"))
+    assert len(env.revisions.rows) == 1
+    assert submit_record("edr", {**linked_item("42", version="3"), "values": {"primary_ip": "192.0.2.8"}})["record_id"] == rid
+    assert asset["traits"] == {"hostname": "pc", "primary_ip": "192.0.2.8"}
+    assert sync({"hostname": "renamed"})["record_id"] == rid
+    assert asset["integration_cards"]["edr"]["fields"]["Version"]["value"] == "3"
+    assert submit_record("edr", linked_item("42", version=None))["outcome"] == "updated"
+    assert set(asset["integration_cards"]) == {"rmm", "backup"}
+    assert "edr" not in asset["integration_card_search"]
+    assert submit_record("edr", linked_item("42"))["record_id"] == rid
+    assert env.store.rows[assets.ASSETS_TABLE, rid]["traits"]["hostname"] == "renamed"
+    assert submit_record("rmm", linked_item("42", "cfg-1"))["outcome"] == "failed"
+    assert submit_record("edr", linked_item("42", "cfg-1"))["outcome"] == "failed"
+    assert submit_record("edr", linked_item("different", rid))["outcome"] == "failed"
+    assert submit_record("rmm", linked_item("different", rid))["outcome"] == "failed"
+    assert submit_record("edr", linked_item("42", org="org-b"))["outcome"] == "failed"
+    assert submit_record("edr", {**linked_item("42", kind="flexible-assets"),
+                                 "values": {"flexible_asset_type_id": "other"}})["outcome"] == "failed"
+    assert sync({}, org="org-b")["record_id"] == rid
+    assert not asset["integration_cards"] and not asset["integration_card_search"]
+    assert submit_record("edr", linked_item("42"))["outcome"] == "failed"
+    assert asset["organization_id"] == "org-b"
+
+
+def test_link_fails_closed_before_reserving_unauthorized_or_invalid_target(env, docs_roles):
+    provider(env)
+    docs_roles.members["role-admin"] = set()
+    asset = env.store.rows[assets.ASSETS_TABLE, "cfg-1"]
+    for target in ("missing", "cfg-b"):
+        assert submit_record("edr", linked_item("1", target))["outcome"] == "failed"
+    for flag in ("restricted", "archived"):
+        asset[flag] = True
+        assert submit_record("edr", linked_item("1", "cfg-1"))["outcome"] == "failed"
+        asset[flag] = False
+    assert submit_record("edr", {**linked_item("1", "cfg-1"), "values": {"primary_ip": "bad"}})["outcome"] == "failed"
+    assert not any(table == writes.SOURCE_LINKS for table, _ in env.store.rows)
+    assert submit_record("edr", linked_item("1", "cfg-1"))["outcome"] == "updated"
+    del env.store.rows[assets.ASSETS_TABLE, "cfg-1"]
+    assert submit_record("edr", {**linked_item("1"), "values": {"name": "new"}})["outcome"] == "failed"
+
+
+def test_concurrent_linking_and_replay_do_not_overwrite_other_cards(env):
+    provider(env)
+    async def attach():
+        return await asyncio.gather(*(writes.docs_upsert_records(source, [linked_item("1", "cfg-1")])
+                                      for source in ("edr", "backup")))
+    assert all(batch["updated"] == 1 for batch in asyncio.run(attach()))
+    row = env.store.rows[assets.ASSETS_TABLE, "cfg-1"]
+    assert set(row["integration_cards"]) == {"edr", "backup"}
+    assert "source_system" not in row
+    count = env.store.writes
+    assert submit_record("backup", linked_item("1"))["outcome"] == "unchanged"
+    assert env.store.writes == count
+    env.store.fail_audit = True
+    assert submit_record("other", linked_item("1", "cfg-1"))["outcome"] == "failed"
+    env.store.fail_audit = False
+    assert submit_record("other", linked_item("1"))["outcome"] == "unchanged"
+    assert len(env.store.audits) == 3 and not env.revisions.rows
+
+
+def test_one_external_identity_cannot_be_claimed_by_two_assets(env):
+    provider(env)
+    rid = sync({"name": "Other device"})["record_id"]
+    async def attempt():
+        return await asyncio.gather(*(writes.docs_upsert_records("edr", [linked_item("1", target)])
+                                      for target in ("cfg-1", rid)))
+    results = asyncio.run(attempt())
+    assert sorted(r["results"][0]["outcome"] for r in results) == ["failed", "updated"]
+    winner = next(r["results"][0]["record_id"] for r in results if r["updated"])
+    assert submit_record("edr", linked_item("1"))["record_id"] == winner
+
+
+def test_upgrade_single_card_on_first_link_preserves_legacy_source(env):
+    provider(env)
+    row = env.store.rows[assets.ASSETS_TABLE, "cfg-1"]
+    row.update(source_system="rmm", source_id="42", integration_card={
+        "title": "RMM", "fields": {"Version": "legacy"}, "updated_at": "2026-01-01T00:00:00Z",
+    })
+    assert submit_record("edr", linked_item("x", "cfg-1"))["outcome"] == "updated"
+    assert row["integration_card"] is None
+    assert row["integration_cards"]["rmm"]["fields"] == {"Version": "legacy"}
+    assert "legacy" in row["integration_card_search"]
+    assert sync({"name": "New name"})["record_id"] == "cfg-1"
+
+
+def test_secondary_batch_replay_uses_four_bulk_queries(env, monkeypatch):
+    provider(env)
+    batch = [item({"name": f"Device {i}"}, sid=str(i)) for i in range(100)]
+    primary = asyncio.run(writes.docs_upsert_records("rmm", batch))
+    links = [linked_item(r["source_id"], r["record_id"]) for r in primary["results"]]
+    assert asyncio.run(writes.docs_upsert_records("edr", links))["updated"] == 100
+    original = env.store.query
+    queries = []
+
+    async def query(table, **kwargs):
+        queries.append(table)
+        return await original(table, **kwargs)
+
+    monkeypatch.setattr(env.store, "query", query)
+    count = env.store.writes
+    replay = asyncio.run(writes.docs_upsert_records("edr", [linked_item(str(i)) for i in range(100)]))
+    assert replay["unchanged"] == 100
+    assert env.store.writes == count
+    assert queries == [assets.ASSETS_TABLE, writes.SOURCE_LINKS, assets.ASSETS_TABLE, journal.JOURNAL]
+
+
+def test_itglue_refresh_keeps_secondary_card_and_matching(env, monkeypatch):
+    from functions import migration
+    monkeypatch.setattr(migration, "tables", env.store)
+    provider(env)
+    row = env.store.rows[assets.ASSETS_TABLE, "cfg-1"]
+    row.update(source_system="itglue", source_id="42")
+    fresh = {**row, "name": "Updated in IT Glue"}
+    assert submit_record("edr", linked_item("7", "cfg-1"))["outcome"] == "updated"
+    spec = next(s for s in migration.RESOURCE_SPECS if s.name == "configurations")
+    asyncio.run(migration._refresh_imported_asset(spec, "org-a", "42", "cfg-1", fresh))
+    saved = env.store.rows[assets.ASSETS_TABLE, "cfg-1"]
+    assert saved["name"] == "Updated in IT Glue"
+    assert saved["integration_cards"] == row["integration_cards"]
+    assert saved["integration_card_search"] == row["integration_card_search"]
+    assert saved["docs_write_id"] == row["docs_write_id"]
+    assert submit_record("edr", linked_item("7"))["outcome"] == "unchanged"
+    with pytest.raises(docs_access.UserError, match="changed during import"):
+        asyncio.run(migration._refresh_imported_asset(spec, "org-a", "43", "cfg-1", fresh))
+
+
+def test_secondary_reservation_survives_interrupted_asset_write(env, monkeypatch):
+    provider(env)
+    update = env.store.update
+
+    async def interrupted(*args, **kwargs):
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(env.store, "update", interrupted)
+    first = submit_record("edr", linked_item("42", "cfg-1"))
+    assert first["outcome"] == "failed"
+    monkeypatch.setattr(env.store, "update", update)
+    assert "integration_cards" not in env.store.rows[assets.ASSETS_TABLE, "cfg-1"]
+    retry = submit_record("edr", linked_item("42"))
+    assert (retry["record_id"], retry["outcome"]) == ("cfg-1", "updated")
+    assert len(env.store.audits) == 1
+
+
+def test_create_racing_with_link_cannot_establish_two_matches(env):
+    provider(env)
+
+    async def race():
+        return await asyncio.gather(
+            writes.docs_upsert_records("edr", [linked_item("1", "cfg-1")]),
+            writes.docs_upsert_records("edr", [item({"name": "Device"}, sid="1")]),
+        )
+
+    asyncio.run(race())
+    matches = [(key, row) for (table, key), row in env.store.rows.items()
+               if table in (assets.ASSETS_TABLE, writes.SOURCE_LINKS)
+               and row.get("source_system") == "edr" and row.get("source_id") == "1"]
+    [(rid, data)] = matches
+    assert submit_record("edr", linked_item("1"))["record_id"] == data.get("record_id", rid)

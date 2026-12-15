@@ -14,7 +14,7 @@ from urllib.parse import urljoin, urlparse
 
 from bifrost import UserError, context, files, integrations, organizations, tables, tool, workflow, workflows
 
-from modules import assets, docs_access
+from modules import assets, docs_access, record_journal
 from modules.document_metadata import METADATA_FIELDS
 from modules.docs_secrets import encrypt_with, initialize_keyring, load_keyring
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes, resource_id, scrub_secrets
@@ -2608,7 +2608,10 @@ async def _process_resource(
             domain_row.update({key: destination_data[key] for key in METADATA_FIELDS if key in destination_data})
         if spec.name == "document_folders" and "icon" in destination_data:
             domain_row["icon"] = destination_data["icon"]
-        await tables.upsert(spec.table, destination_id, domain_row)
+        if spec.table == assets.ASSETS_TABLE and destination is not None:
+            await _refresh_imported_asset(spec, target_org_id, source_id, destination_id, domain_row)
+        else:
+            await tables.upsert(spec.table, destination_id, domain_row)
 
         await _sync_resource_children(
             client,
@@ -2696,6 +2699,22 @@ async def _flexible_asset_fields(
     type_row = await tables.get("docs-flexible-asset-types", shared_asset_type_id(source_type_id))
     fields = _data(type_row).get("fields")
     return fields if isinstance(fields, list) else []
+
+
+async def _refresh_imported_asset(spec: ResourceSpec, org: str, source_id: str, rid: str, data: dict) -> None:
+    """Preserve the latest Docs-managed fields across an IT Glue full-row replacement."""
+    kind = spec.name.replace("_", "-")
+    async with record_journal.exclusive(org, kind, rid):
+        row = await tables.get(spec.table, rid)
+        if not row or not _is_source_owned_destination(row.data, org, source_id, spec=spec):
+            raise UserError("Asset changed during import. Retry this record.")
+        if await record_journal.pending(org, kind, rid):
+            raise UserError("Finish the outstanding Docs write before refreshing this asset.")
+        keep = ["docs_write_id"]
+        if row.data.get("flexible_asset_type_id") == data.get("flexible_asset_type_id"):
+            keep.extend(("integration_cards", "integration_card", "integration_card_search"))
+        data.update({key: row.data[key] for key in keep if key in row.data})
+        await tables.upsert(spec.table, rid, data)
 
 
 def _is_source_owned_destination(
