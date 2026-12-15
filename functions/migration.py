@@ -66,29 +66,6 @@ SECRET_COLUMNS = (
     "secret_ciphertext",
 )
 
-_RESOURCE_ASSET_KINDS = {
-    "configurations": "configurations",
-    "flexible_assets": "flexible-assets",
-}
-
-
-def _asset_kind(spec: ResourceSpec) -> str | None:
-    """Return the public logical kind for a resource stored in ``docs-assets``."""
-    return _RESOURCE_ASSET_KINDS.get(spec.name)
-
-
-def _asset_row(spec: ResourceSpec, data: dict[str, Any]) -> dict[str, Any]:
-    """Tag shared physical asset rows with their logical kind before writing."""
-    kind = _asset_kind(spec)
-    return assets.asset_fields(kind, data) if kind else data
-
-
-def _matches_asset_kind(spec: ResourceSpec, data: Mapping[str, Any]) -> bool:
-    """Fail closed if a shared-table row belongs to the other asset kind."""
-    kind = _asset_kind(spec)
-    return not kind or assets.matches_kind(kind, dict(data))
-
-
 def _require_no_active_recovery(run: dict[str, Any]) -> None:
     if (run.get("recovery") or {}).get("status") in {"queued", "waiting", "running", "cancelling"}:
         raise UserError("Finish or cancel file recovery before resuming or retrying this migration")
@@ -1756,6 +1733,7 @@ def _domain_row(
             asset_tag=attr(attrs, "asset_tag"), ip_address=attr(attrs, "primary_ip", "ip_address"),
             primary_ip=attr(attrs, "primary_ip", "ip_address"), mac_address=attr(attrs, "mac_address"),
             notes=attr(attrs, "notes"),
+            restricted=_source_restricted(attrs),
             serial_number=attr(attrs, "serial_number"), manufacturer_name=attr(attrs, "manufacturer_name"),
             model_name=attr(attrs, "model_name"), configuration_type_name=attr(attrs, "configuration_type_name"),
             configuration_status_name=attr(attrs, "configuration_status_name"), interfaces=scrub_secrets(interfaces),
@@ -1846,7 +1824,7 @@ def _domain_row(
         )
     else:
         base["destination_id"] = destination_id
-    return base
+    return assets.asset_fields(spec.name.replace("_", "-"), base)
 
 
 def _attachment_storage_path(
@@ -2595,14 +2573,14 @@ async def _process_resource(
         else:
             hydrated, included, images = prehydrated
         hydrated_fields = await _flexible_asset_fields(target_org_id, hydrated, spec)
-        domain_row = _asset_row(spec, _domain_row(
+        domain_row = _domain_row(
             spec,
             hydrated,
             target_org_id,
             destination_id,
             flexible_asset_fields=hydrated_fields,
             images=images,
-        ))
+        )
         reference = _folder_reference_for_source(spec, hydrated, target_org_id)
         if (
             not domain_row.get("restricted")
@@ -2724,7 +2702,7 @@ def _is_source_owned_destination(
         data.get("source_system") == "itglue"
         and (shared or str(data.get("organization_id") or "") == target_org_id)
         and str(data.get("source_id") or "") == source_id
-        and (spec is None or _matches_asset_kind(spec, data))
+        and (spec is None or assets.matches_kind(spec.name.replace("_", "-"), data))
     )
 
 

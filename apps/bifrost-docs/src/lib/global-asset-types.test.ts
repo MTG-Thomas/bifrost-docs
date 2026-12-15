@@ -53,12 +53,12 @@ describe("shared custom asset count rule", () => {
     const groups = [{ id: "apps", typeIds: ["apps"] }, { id: "azure", typeIds: ["azure-a", "azure-b"] }];
     expect(assetTypeCountQuery(groups, "org-a")).toEqual({
       targets: [
-        { key: "apps", table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: ["apps"] } } },
-        { key: "azure", table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: ["azure-a", "azure-b"] } } },
+        { key: "apps", table: "docs-assets", where: { flexible_asset_type_id: { in: ["apps"] } } },
+        { key: "azure", table: "docs-assets", where: { flexible_asset_type_id: { in: ["azure-a", "azure-b"] } } },
       ],
-      sharedWhere: { is_enabled: { ne: false }, organization_id: "org-a" },
+      sharedWhere: { asset_kind: "flexible-assets", is_enabled: { ne: false }, organization_id: "org-a" },
     });
-    expect(assetTypeCountQuery(groups, "").sharedWhere).toEqual({ is_enabled: { ne: false } });
+    expect(assetTypeCountQuery(groups, "").sharedWhere).toEqual({ asset_kind: "flexible-assets", is_enabled: { ne: false } });
     // 39 records exist, 10 of them disabled: every surface reports 29.
     const query = async (_table: string, options: Record<string, unknown>) => ({ total: (options.where as { is_enabled?: unknown }).is_enabled ? 29 : 39, table_id: "assets" });
     const snapshot = await loadAssetTypeCounts(query, groups.slice(0, 1), "org-a");

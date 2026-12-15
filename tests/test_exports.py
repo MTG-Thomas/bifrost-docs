@@ -106,7 +106,7 @@ def _seed():
             "doc-2": {"organization_id": "org-b", "name": "=SUM(A1)", "content": "<h1>Beta</h1>", "restricted": True},
         },
         "docs-document-folders": {"f-1": {"organization_id": "org-a", "name": "Procedures", "restricted": False}},
-        "docs-configurations": {"cfg-1": {"organization_id": "org-a", "name": "FW01", "hostname": "fw01", "interfaces": [{"ip": "10.0.0.1"}]}},
+        "docs-assets": {"cfg-1": {"organization_id": "org-a", "name": "FW01", "hostname": "fw01", "interfaces": [{"ip": "10.0.0.1"}], "asset_kind": "configurations"}},
         "docs-locations": {"loc-1": {"organization_id": "org-b", "name": "HQ", "city": "Austin"}},
         "docs-passwords": {"pw-1": password},
         "docs-attachments": {

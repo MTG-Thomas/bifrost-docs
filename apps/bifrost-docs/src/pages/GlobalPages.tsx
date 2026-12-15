@@ -10,7 +10,7 @@ import { BfDataTable, type BfDataColumn, type BfDataTableSort } from "@/componen
 import { displayAssetValue, safeAssetFields, type AssetField } from "@/components/AssetFields";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { catalogEntry, catalogSearchWhere, enabledRecordWhere, isCatalogKind, type CatalogKind } from "@/lib/catalog";
+import { catalogEntry, catalogQueryWhere, catalogSearchWhere, enabledRecordWhere, isCatalogKind, type CatalogKind } from "@/lib/catalog";
 import { globalAssetTypeGroup, loadGlobalAssetTypeGroups, resolveGlobalAssetTypeIds, type GlobalAssetTypeGroup, assetTypeCountQuery } from "@/lib/global-asset-types";
 import { useOrgNameMap } from "@/components/layout/useOrgNameMap";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
@@ -109,7 +109,7 @@ function useGlobalTypedCards(organizationId: string) {
         tables.query as TableQuery,
         [
           ...assetCounts.targets,
-          ...configurationNames.map((name) => ({ key: `configuration:${name}`, table: "docs-configurations", where: { configuration_type_name: name } })),
+          ...configurationNames.map((name) => ({ key: `configuration:${name}`, table: "docs-assets", where: { ...catalogQueryWhere({ kind: "configurations" }), configuration_type_name: name } })),
         ],
         assetCounts.sharedWhere,
         { isCurrent: () => active },
@@ -302,6 +302,7 @@ export function GlobalKindPage() {
     let active = true;
     setState((current) => ({ ...current, loading: true, error: null }));
     const where: Record<string, unknown> = {
+      ...catalogQueryWhere(entry),
       ...(catalogSearchWhere(entry, search) ?? {}),
       ...(organizationId ? { organization_id: organizationId } : {}),
       ...(validKind === "configurations" && configurationType ? { configuration_type_name: configurationType } : {}),

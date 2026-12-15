@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { trackRecentRecord, useRecentRecords } from "@/components/layout/recentRecords";
 import { relativeTime } from "@/components/wiki/DocumentReader";
-import { enabledRecordWhere } from "@/lib/catalog";
+import { catalogQueryWhere, enabledRecordWhere } from "@/lib/catalog";
 import { canSeeType, useMyAccess } from "@/lib/docs-settings";
 import { DashTiles } from "@/components/site/SiteHealth";
 import "./HomePages.css";
@@ -17,11 +17,11 @@ type Tile = { kind: string; route: string; label: string; icon: LucideIcon; tabl
 const TILES: Tile[] = [
   { kind: "documents", route: "documents", label: "Documents", icon: FileText, table: "docs-documents", where: { archived: { ne: true } } },
   { kind: "passwords", route: "passwords", label: "Passwords", icon: KeyRound, table: "docs-passwords", where: {} },
-  { kind: "configurations", route: "configurations", label: "Configurations", icon: Server, table: "docs-configurations", where: enabledRecordWhere() },
+  { kind: "configurations", route: "configurations", label: "Configurations", icon: Server, table: "docs-assets", where: { ...enabledRecordWhere(), ...catalogQueryWhere({ kind: "configurations" }) } },
   { kind: "locations", route: "locations", label: "Locations", icon: MapPin, table: "docs-locations", where: enabledRecordWhere() },
   { kind: "domains", route: "domains", label: "Domains", icon: Globe, table: "docs-domains", where: { archived: { ne: true } } },
   { kind: "ssl-certificates", route: "ssl-certificates", label: "SSL certificates", icon: ShieldCheck, table: "docs-ssl-certificates", where: { archived: { ne: true } } },
-  { kind: "flexible-assets", route: "assets", label: "Custom assets", icon: Layers, table: "docs-flexible-assets", where: enabledRecordWhere() },
+  { kind: "flexible-assets", route: "assets", label: "Custom assets", icon: Layers, table: "docs-assets", where: { ...enabledRecordWhere(), ...catalogQueryWhere({ kind: "flexible-assets" }) } },
 ];
 export const RECORD_ICONS: Record<string, LucideIcon> = { documents: FileText, passwords: KeyRound, configurations: Server, locations: MapPin, domains: Globe, "ssl-certificates": ShieldCheck, "flexible-assets": Layers };
 const KIND_LABELS: Record<string, string> = { documents: "Document", passwords: "Password", configurations: "Configuration", locations: "Location", domains: "Domain", "ssl-certificates": "SSL certificate", "flexible-assets": "Custom asset" };

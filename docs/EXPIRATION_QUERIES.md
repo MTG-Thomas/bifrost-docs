@@ -8,8 +8,8 @@ however it likes (Halo ticket, Teams, email).
 |---|---|---|
 | Domain renewal | `docs-domains` | `expires_on` |
 | SSL certificate | `docs-ssl-certificates` | `valid_until` |
-| Configuration warranty | `docs-configurations` | `warranty_expires_at` (also `purchased_at`, `installed_at`) |
-| Custom asset date fields | `docs-flexible-assets` | `traits.<field key>` (field definitions in `docs-flexible-asset-types.fields`) |
+| Configuration warranty | `docs-assets` (asset_kind = configurations) | `warranty_expires_at` (also `purchased_at`, `installed_at`) |
+| Custom asset date fields | `docs-assets` (asset_kind = flexible-assets) | `traits.<field key>` (field definitions in `docs-flexible-asset-types.fields`) |
 
 ## Live results (preferred)
 
@@ -46,8 +46,11 @@ async def docs_expiring_soon(days: int = 30) -> list[dict]:
     horizon = (date.today() + timedelta(days=days)).isoformat()
     due = []
     for table, column in (("docs-domains", "expires_on"), ("docs-ssl-certificates", "valid_until"),
-                          ("docs-configurations", "warranty_expires_at")):
-        page = await tables.query(table, where={column: {"gte": today, "lte": horizon}, "archived": {"ne": True}}, limit=1000)
+                          ("docs-assets", "warranty_expires_at")):
+        where = {column: {"gte": today, "lte": horizon}, "archived": {"ne": True}}
+        if table == "docs-assets":
+            where.update(asset_kind="configurations", is_enabled={"ne": False})
+        page = await tables.query(table, where=where, limit=1000)
         due += [{"table": table, "id": row.id, "organization_id": row.data.get("organization_id"),
                  "name": row.data.get("name"), "expires": row.data.get(column)} for row in page.documents]
     return due

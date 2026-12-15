@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from functions import attachments
+from modules import assets
 
 
 class _Tables:
@@ -113,9 +114,9 @@ def test_registers_only_an_uploaded_attachment_at_the_parent_scoped_path(monkeyp
 @pytest.mark.parametrize(
     ("parent_type", "parent_table", "parent_id"),
     [
-        ("configurations", "docs-configurations", "configuration-1"),
+        ("configurations", assets.ASSETS_TABLE, "configuration-1"),
         ("locations", "docs-locations", "location-1"),
-        ("flexible_assets", "docs-flexible-assets", "asset-1"),
+        ("flexible_assets", assets.ASSETS_TABLE, "asset-1"),
     ],
 )
 def test_registers_native_attachments_for_supported_non_document_parents(
@@ -124,7 +125,9 @@ def test_registers_native_attachments_for_supported_non_document_parents(
     tables = _Tables()
     attachment_id = "123e4567-e89b-12d3-a456-426614174000"
     path = f"customer-a/bifrost/{parent_type}/{parent_id}/{attachment_id}/guide.pdf"
-    tables.rows[(parent_table, parent_id)] = {"organization_id": "customer-a", "restricted": False}
+    tables.rows[(parent_table, parent_id)] = {"organization_id": "customer-a", "restricted": False,
+                                              **({"asset_kind": "configurations"} if parent_type == "configurations" else
+                                                 {"asset_kind": "flexible-assets"} if parent_type == "flexible_assets" else {})}
     _set_context(monkeypatch, org_id="customer-a")
     monkeypatch.setattr(attachments, "tables", tables)
     monkeypatch.setattr(attachments, "files", _Files({(path, "docs-attachments", "customer-a"): {"exists": True, "size": 42}}))
@@ -147,7 +150,7 @@ def test_registers_native_attachments_for_supported_non_document_parents(
 
 def test_register_rejects_a_non_document_parent_path_for_another_parent_type(monkeypatch) -> None:
     tables = _Tables()
-    tables.rows[("docs-configurations", "configuration-1")] = {"organization_id": "customer-a", "restricted": False}
+    tables.rows[(assets.ASSETS_TABLE, "configuration-1")] = {"organization_id": "customer-a", "restricted": False, "asset_kind": "configurations"}
     _set_context(monkeypatch, org_id="customer-a")
     monkeypatch.setattr(attachments, "tables", tables)
     monkeypatch.setattr(attachments, "files", _Files({}))

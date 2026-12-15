@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 from bifrost import UserError, context, tables
 
-from modules import docs_access, revisions
+from modules import assets, docs_access, revisions
 from modules.asset_traits import public_trait_keys
 
 JOURNAL = "docs-record-writes"
@@ -62,7 +62,7 @@ async def finish(org: str, kind: str, record_id: str, operation: dict, current: 
         # Distinct IDs make both effects idempotent even on lost acknowledgements.
         await tables.upsert(revisions.REVISIONS_TABLE, key("revision", token), operation["revision"], scope=operation["revision"]["organization_id"])
         await tables.upsert(AUDIT, key("audit", token), operation["audit"], scope=org)
-        await revisions._prune(record_id, operation["revision"]["organization_id"])
+        await revisions._prune(operation["revision"]["kind"], record_id, operation["revision"]["organization_id"])
     elif current.get("docs_write_id") != operation["previous"]:
         raise UserError("An interrupted change needs review before this record can be written.")
     await tables.delete_document(JOURNAL, key("pending", record_id), scope=org)
@@ -91,7 +91,8 @@ async def commit(kind: str, org: str, record_id: str, prior: dict, patch: dict,
         audit_fields.extend(f"traits.{k}" for k in sorted(keys) if old.get(k) != new.get(k) or (k in old) != (k in new))
     operation = {
         "token": token, "previous": prior.get("docs_write_id"),
-        "previous_table": revisions.tracked(previous_kind)[0] if previous_kind != kind else None,
+        "previous_table": (revisions.tracked(previous_kind)[0]
+                           if previous_kind != kind and revisions.tracked(previous_kind)[0] != table else None),
         "revision": {
             "organization_id": previous_org, "kind": previous_kind, "record_id": record_id,
             "action": action, "created_at": now, "actor_id": actor, "actor_name": name,
@@ -108,8 +109,16 @@ async def commit(kind: str, org: str, record_id: str, prior: dict, patch: dict,
         "purpose": "pending", "organization_id": org, "kind": kind,
         "record_id": record_id, "created_at": now, "payload": operation,
     }, id=key("pending", record_id), scope=org)
-    data = {**patch, "docs_write_id": token}
-    if action == "create" or previous_kind != kind:
+    data = {**assets.asset_fields(kind, patch), "docs_write_id": token}
+    if kind == "configurations" and action != "create" and "restricted" not in patch:
+        data["restricted"] = prior.get("restricted", False)
+    if previous_kind != kind and revisions.tracked(previous_kind)[0] == table:
+        retained = {
+            "organization_id", "source_system", "source_id", "source_updated_at", "archived", "restricted",
+            "name", "is_enabled", "asset_kind", "flexible_asset_type_id", "docs_write_id", *revisions.tracked(kind)[1],
+        }
+        data.update({field: None for field in prior if field not in retained})
+    if action == "create":
         await tables.insert(table, data, id=record_id, scope=org)
     else:
         if await tables.update(table, record_id, data, scope=org) is None:

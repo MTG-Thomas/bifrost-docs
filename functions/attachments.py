@@ -8,7 +8,7 @@ from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules.docs_access import require_docs_admin, require_editor, require_unrestricted_or_admin
 from modules.migration_core import safe_file_name
 
@@ -18,9 +18,9 @@ ATTACHMENTS_TABLE = "docs-attachments"
 AUDIT_TABLE = "docs-audit-events"
 _PARENT_TABLES = {
     "documents": DOCUMENTS_TABLE,
-    "configurations": "docs-configurations",
+    "configurations": assets.ASSETS_TABLE,
     "locations": "docs-locations",
-    "flexible_assets": "docs-flexible-assets",
+    "flexible_assets": assets.ASSETS_TABLE,
 }
 _ATTACHMENT_LOCATIONS = frozenset({"docs-attachments", "docs-restricted-attachments"})
 _IMAGE_LOCATIONS = frozenset({"docs-content", "docs-restricted-content"})
@@ -199,8 +199,11 @@ async def docs_register_attachment(
     """Register an existing managed file only after tenant and path verification."""
     parent_id = str(parent_document_id or "").strip()
     normalized_parent_type, parent_table = _parent_table(parent_type)
+    if _grant_type(normalized_parent_type) in assets.KINDS:
+        await assets.require_ready()
     parent = await tables.get(parent_table, parent_id)
-    if parent is None:
+    parent_kind = _grant_type(normalized_parent_type)
+    if parent is None or not assets.matches_kind(parent_kind, _data(parent)):
         raise UserError("Parent record not found")
     parent_data = _data(parent)
     organization_id = _require_target_org(parent_data.get("organization_id"))
@@ -274,6 +277,8 @@ async def docs_delete_attachment(attachment_id: str) -> dict[str, Any]:
     data = _data(attachment)
     organization_id = _require_target_org(data.get("organization_id"))
     parent_type = str(data.get("parent_type") or "")
+    if _grant_type(parent_type) in assets.KINDS:
+        await assets.require_ready()
     if parent_type and _grant_type(parent_type) != "flexible-assets":
         await docs_access.require_type(organization_id, parent_type)
     elif not await docs_access.organization_allowed(organization_id):

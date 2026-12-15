@@ -651,103 +651,10 @@ tables:
         type: json
     policies:
     - name: platform_admin_bypass
-      description: Platform administrators may recover and administer Bifrost Docs data.
-      actions:
-      - read
-      - create
-      - update
-      - delete
+      description: Retained as a private upgrade source. Docs workflows use docs-assets after verification.
+      actions: [read, create, update, delete]
       when:
         user: is_platform_admin
-    - name: docs_tenant_read_by_type
-      description: Provider users see all clients; customer roles see their organization only. Customer users also need an asset-type grant.
-      actions:
-      - read
-      when:
-        and:
-        - or:
-          - call: has_role
-            args:
-            - Bifrost Docs Reader
-          - call: has_role
-            args:
-            - Bifrost Docs Editor
-          - call: has_role
-            args:
-            - Bifrost Docs Administrator
-        - or:
-          - and:
-            - user: is_provider_org
-            - or:
-              - *id001
-              - and:
-                - or:
-                  - not:
-                      in:
-                      - user: user_id
-                      - claims: docs_staff_types_limited
-                  - in:
-                    - configurations
-                    - claims: docs_staff_types
-                - or:
-                  - not:
-                      in:
-                      - user: user_id
-                      - claims: docs_staff_orgs_limited
-                  - in:
-                    - row: organization_id
-                    - claims: docs_staff_orgs
-          - and:
-            - eq:
-              - row: organization_id
-              - user: organization_id
-            - in:
-              - configurations
-              - claims: docs_allowed_types
-    - name: docs_tenant_editor_write_by_type
-      description: Docs editors may author and edit records for their organization; provider editors may work across organizations. Customer users also need an asset-type grant.
-      actions:
-      - create
-      - update
-      - delete
-      when:
-        and:
-        - or:
-          - call: has_role
-            args:
-            - Bifrost Docs Editor
-          - call: has_role
-            args:
-            - Bifrost Docs Administrator
-        - or:
-          - and:
-            - user: is_provider_org
-            - or:
-              - *id001
-              - and:
-                - or:
-                  - not:
-                      in:
-                      - user: user_id
-                      - claims: docs_staff_types_limited
-                  - in:
-                    - configurations
-                    - claims: docs_staff_types
-                - or:
-                  - not:
-                      in:
-                      - user: user_id
-                      - claims: docs_staff_orgs_limited
-                  - in:
-                    - row: organization_id
-                    - claims: docs_staff_orgs
-          - and:
-            - eq:
-              - row: organization_id
-              - user: organization_id
-            - in:
-              - configurations
-              - claims: docs_allowed_types
   df33e2f5-f04c-4599-814c-49cb5a942886:
     id: df33e2f5-f04c-4599-814c-49cb5a942886
     name: docs-configuration-types
@@ -1347,6 +1254,8 @@ tables:
     description: IT Glue flexible asset type and field definitions.
     schema:
       columns:
+      - name: builtin_kind
+        type: string
       - name: docs_write_id
         type: string
       - name: active
@@ -1390,20 +1299,6 @@ tables:
         - call: has_role
           args:
           - Bifrost Docs Administrator
-    - name: docs_asset_type_admin
-      description: Only provider Docs administrators (or platform administrators) manage custom asset types.
-      actions:
-      - create
-      - update
-      - delete
-      when:
-        or:
-        - user: is_platform_admin
-        - and:
-          - user: is_provider_org
-          - call: has_role
-            args:
-            - Bifrost Docs Administrator
   b9ac86ba-45bd-4c98-bde0-41a9ca1da109:
     id: b9ac86ba-45bd-4c98-bde0-41a9ca1da109
     name: docs-flexible-assets
@@ -1446,130 +1341,10 @@ tables:
         type: json
     policies:
     - name: platform_admin_bypass
-      description: Platform administrators may recover and administer Bifrost Docs data.
-      actions:
-      - read
-      - create
-      - update
-      - delete
+      description: Retained as a private upgrade source. Docs workflows use docs-assets after verification.
+      actions: [read, create, update, delete]
       when:
         user: is_platform_admin
-    - name: docs_tenant_read_unrestricted_by_type
-      description: Restricted records are visible only to Docs administrators. Customer users also need an asset-type grant.
-      actions:
-      - read
-      when:
-        and:
-        - or:
-          - call: has_role
-            args:
-            - Bifrost Docs Reader
-          - call: has_role
-            args:
-            - Bifrost Docs Editor
-          - call: has_role
-            args:
-            - Bifrost Docs Administrator
-        - or:
-          - and:
-            - user: is_provider_org
-            - or:
-              - *id001
-              - and:
-                - or:
-                  - not:
-                      in:
-                      - user: user_id
-                      - claims: docs_staff_types_limited
-                  - or:
-                    - in:
-                      - row: flexible_asset_type_id
-                      - claims: docs_staff_types
-                    - in:
-                      - flexible-assets:*
-                      - claims: docs_staff_types
-                - or:
-                  - not:
-                      in:
-                      - user: user_id
-                      - claims: docs_staff_orgs_limited
-                  - in:
-                    - row: organization_id
-                    - claims: docs_staff_orgs
-          - and:
-            - eq:
-              - row: organization_id
-              - user: organization_id
-            - or:
-              - in:
-                - row: flexible_asset_type_id
-                - claims: docs_allowed_types
-              - in:
-                - flexible-assets:*
-                - claims: docs_allowed_types
-        - or:
-          - eq:
-            - row: restricted
-            - false
-          - call: has_role
-            args:
-            - Bifrost Docs Administrator
-    - name: docs_tenant_editor_write_unrestricted_by_type
-      description: Editors can change unrestricted content; restricted content remains administrator-only. Customer users also need an asset-type grant.
-      actions:
-      - create
-      - update
-      - delete
-      when:
-        and:
-        - or:
-          - and:
-            - user: is_provider_org
-            - or:
-              - *id001
-              - and:
-                - or:
-                  - not:
-                      in:
-                      - user: user_id
-                      - claims: docs_staff_types_limited
-                  - or:
-                    - in:
-                      - row: flexible_asset_type_id
-                      - claims: docs_staff_types
-                    - in:
-                      - flexible-assets:*
-                      - claims: docs_staff_types
-                - or:
-                  - not:
-                      in:
-                      - user: user_id
-                      - claims: docs_staff_orgs_limited
-                  - in:
-                    - row: organization_id
-                    - claims: docs_staff_orgs
-          - and:
-            - eq:
-              - row: organization_id
-              - user: organization_id
-            - or:
-              - in:
-                - row: flexible_asset_type_id
-                - claims: docs_allowed_types
-              - in:
-                - flexible-assets:*
-                - claims: docs_allowed_types
-        - or:
-          - call: has_role
-            args:
-            - Bifrost Docs Administrator
-          - and:
-            - call: has_role
-              args:
-              - Bifrost Docs Editor
-            - eq:
-              - row: restricted
-              - false
   d7795928-0ac8-4dd7-b10d-8d5598fcf941:
     id: d7795928-0ac8-4dd7-b10d-8d5598fcf941
     name: docs-reconciliation-findings
@@ -2674,3 +2449,234 @@ tables:
       actions: [read, create, update, delete]
       when:
         user: is_platform_admin
+  cc16144d-51ce-49f2-8b4e-05c3c64f47d8:
+    id: cc16144d-51ce-49f2-8b4e-05c3c64f47d8
+    name: docs-assets
+    description: Organization assets. Configurations and custom types keep independent grants.
+    schema:
+      columns:
+      - name: docs_write_id
+        type: string
+      - name: is_enabled
+        type: bool
+      - name: organization_id
+        type: string
+      - name: source_system
+        type: string
+      - name: source_id
+        type: string
+      - name: source_updated_at
+        type: datetime
+      - name: flexible_asset_type_id
+        type: string
+      - name: name
+        type: string
+      - name: traits
+        type: json
+      - name: secret_fields
+        type: json
+      - name: secret_algorithm
+        type: string
+      - name: secret_key_version
+        type: int
+      - name: secret_nonce
+        type: string
+      - name: secret_ciphertext
+        type: string
+      - name: archived
+        type: bool
+      - name: restricted
+        type: bool
+      - name: raw
+        type: json
+      - name: warranty_expires_at
+        type: datetime
+      - name: purchased_at
+        type: datetime
+      - name: installed_at
+        type: datetime
+      - name: hostname
+        type: string
+      - name: asset_tag
+        type: string
+      - name: ip_address
+        type: string
+      - name: primary_ip
+        type: string
+      - name: mac_address
+        type: string
+      - name: serial_number
+        type: string
+      - name: manufacturer_name
+        type: string
+      - name: model_name
+        type: string
+      - name: configuration_type_name
+        type: string
+      - name: configuration_status_name
+        type: string
+      - name: interfaces
+        type: json
+      - name: notes
+        type: string
+      - name: secret_refs
+        type: json
+      - name: asset_kind
+        type: string
+    policies:
+    - &asset003
+      name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_assets_read
+      description: Only verified assets in the caller’s organization and type scope.
+      actions:
+      - read
+      when: &asset002
+        and:
+        - in:
+          - assets-v1
+          - claims: docs_completed_upgrades
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - and:
+            - eq:
+              - row: asset_kind
+              - configurations
+            - or:
+              - and:
+                - user: is_provider_org
+                - or:
+                  - &asset001
+                    call: has_role
+                    args:
+                    - Bifrost Docs Administrator
+                  - and:
+                    - or:
+                      - not:
+                          in:
+                          - user: user_id
+                          - claims: docs_staff_types_limited
+                      - in:
+                        - configurations
+                        - claims: docs_staff_types
+                    - or:
+                      - not:
+                          in:
+                          - user: user_id
+                          - claims: docs_staff_orgs_limited
+                      - in:
+                        - row: organization_id
+                        - claims: docs_staff_orgs
+              - and:
+                - eq:
+                  - row: organization_id
+                  - user: organization_id
+                - in:
+                  - configurations
+                  - claims: docs_allowed_types
+          - and:
+            - eq:
+              - row: asset_kind
+              - flexible-assets
+            - or:
+              - and:
+                - user: is_provider_org
+                - or:
+                  - *asset001
+                  - and:
+                    - or:
+                      - not:
+                          in:
+                          - user: user_id
+                          - claims: docs_staff_types_limited
+                      - or:
+                        - in:
+                          - row: flexible_asset_type_id
+                          - claims: docs_staff_types
+                        - in:
+                          - flexible-assets:*
+                          - claims: docs_staff_types
+                    - or:
+                      - not:
+                          in:
+                          - user: user_id
+                          - claims: docs_staff_orgs_limited
+                      - in:
+                        - row: organization_id
+                        - claims: docs_staff_orgs
+              - and:
+                - eq:
+                  - row: organization_id
+                  - user: organization_id
+                - or:
+                  - in:
+                    - row: flexible_asset_type_id
+                    - claims: docs_allowed_types
+                  - in:
+                    - flexible-assets:*
+                    - claims: docs_allowed_types
+    - name: docs_assets_delete
+      description: Editors may delete visible assets. Creation and edits go through the record workflows.
+      actions:
+      - delete
+      when:
+        and:
+        - *asset002
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+          - and:
+            - call: has_role
+              args:
+              - Bifrost Docs Editor
+            - eq:
+              - row: restricted
+              - false
+  0cc78b18-dd24-46ef-b386-f25e886267e2:
+    id: 0cc78b18-dd24-46ef-b386-f25e886267e2
+    name: docs-upgrades
+    description: Private install-wide migration attempts and completion markers.
+    schema:
+      columns:
+      - name: attempt
+        type: string
+      - name: upgrade
+        type: string
+      - name: state
+        type: string
+      - name: execution_id
+        type: string
+      - name: phase
+        type: string
+      - name: message
+        type: string
+      - name: processed
+        type: int
+      - name: total
+        type: int
+    policies:
+    - *asset003

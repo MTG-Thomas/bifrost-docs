@@ -38,7 +38,7 @@ from typing import Any
 
 from bifrost import UserError, context, files, organizations, tables, workflow, workflows
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules.document_metadata import METADATA_FIELDS
 from modules import runbook_html as rb
 from modules.docs_secrets import decrypt_with, load_keyring
@@ -85,7 +85,7 @@ KINDS: dict[str, dict[str, Any]] = {
                   "columns": ["id", "organization_id", "name", "folder_id", "status", "visibility", "archived", "restricted", "published_at", *METADATA_FIELDS, *_SOURCE, "content"]},
     "document_folders": {"table": "docs-document-folders", "type_key": "documents", "restricted": True,
                          "columns": ["id", "organization_id", "name", "parent_id", "icon", "restricted", "source_system", "source_id"]},
-    "configurations": {"table": "docs-configurations", "type_key": "configurations", "restricted": False,
+    "configurations": {"table": assets.ASSETS_TABLE, "asset_kind": "configurations", "type_key": "configurations", "restricted": True,
                        "columns": ["id", "organization_id", "name", "hostname", "configuration_type_name", "configuration_status_name", "manufacturer_name", "model_name", "serial_number", "asset_tag", "ip_address", "primary_ip", "mac_address", "installed_at", "purchased_at", "warranty_expires_at", "is_enabled", "archived", "interfaces", "notes", "source_system", "source_id", "source_updated_at"]},
     "locations": {"table": "docs-locations", "type_key": "locations", "restricted": False,
                   "columns": ["id", "organization_id", "name", "address_1", "address_2", "city", "region", "postal_code", "country", "phone", "notes", "is_enabled", "archived", "source_system", "source_id", "source_updated_at"]},
@@ -99,7 +99,7 @@ KINDS: dict[str, dict[str, Any]] = {
                          "columns": ["id", "organization_id", "name", "host", "issued_by", "issuer_organization", "signature_algorithm", "valid_until", "certificate", "notes", "restricted", "archived", *_SOURCE]},
     "flexible_asset_types": {"table": "docs-flexible-asset-types", "type_key": "flexible-assets", "restricted": False,
                              "columns": ["id", "organization_id", "name", "icon", "active", "fields", "source_system", "source_id"]},
-    "flexible_assets": {"table": "docs-flexible-assets", "type_key": "flexible-assets", "restricted": True,
+    "flexible_assets": {"table": assets.ASSETS_TABLE, "asset_kind": "flexible-assets", "type_key": "flexible-assets", "restricted": True,
                         "columns": ["id", "organization_id", "flexible_asset_type_id", "name", "traits", "is_enabled", "archived", "restricted", "source_system", "source_id", "source_updated_at"]},
     "attachments": {"table": "docs-attachments", "type_key": None, "restricted": True,
                     "columns": ["id", "organization_id", "parent_type", "parent_id", "file_kind", "file_name", "content_type", "size_bytes", "sha256", "restricted", "quarantined", "storage_location", "storage_path", "export_path", "included_in_export"]},
@@ -348,7 +348,7 @@ def _restriction_filter(kind: str, include_restricted: bool) -> dict[str, Any]:
 
 
 def _row_visible(kind: str, data: dict[str, Any], org: dict[str, Any], include_restricted: bool) -> bool:
-    if data.get("organization_id") != org["id"]:
+    if data.get("organization_id") != org["id"] or not assets.matches_kind(KINDS[kind].get("asset_kind", ""), data):
         return False
     if KINDS[kind]["restricted"] and not include_restricted and not docs_access.is_unrestricted(data):
         return False
@@ -395,7 +395,9 @@ async def export_page(export: dict[str, Any], state: dict[str, Any], org: dict[s
     include_restricted = bool(export.get("include_restricted"))
     include_passwords = bool(export.get("include_passwords"))
     # Asset types are shared rows with no organization; each organization's export carries the ones it may see.
-    where: dict[str, Any] = {} if kind == "flexible_asset_types" else {"organization_id": org["id"], **_restriction_filter(kind, include_restricted)}
+    where: dict[str, Any] = {} if kind == "flexible_asset_types" else {
+        "organization_id": org["id"], **assets.asset_where(spec.get("asset_kind", "")), **_restriction_filter(kind, include_restricted),
+    }
     try:
         page = await tables.query(spec["table"], where=where or None, after_document_id=state.get("cursor") or "", limit=PAGE_SIZE, skip_count=True)
     except Exception:
@@ -410,8 +412,8 @@ async def export_page(export: dict[str, Any], state: dict[str, Any], org: dict[s
     for row in rows:
         row_id = str(row.id)
         data = _data(row)
-        if kind == "flexible_asset_types" and org.get("asset_type_ids") is not None:
-            if row_id not in allowed_type_ids:
+        if kind == "flexible_asset_types":
+            if data.get("builtin_kind") or (org.get("asset_type_ids") is not None and row_id not in allowed_type_ids):
                 continue
         elif not _row_visible(kind, data, org, include_restricted):
             continue
@@ -564,7 +566,7 @@ async def runbook_meta(export: dict[str, Any], state: dict[str, Any], org: dict[
         chosen = org.get("asset_type_filter")
         for row in rows:
             row_id, data = str(row.id), _data(row)
-            if (granted is not None and row_id not in granted) or (chosen is not None and row_id not in chosen):
+            if data.get("builtin_kind") or (granted is not None and row_id not in granted) or (chosen is not None and row_id not in chosen):
                 continue
             meta["asset_types"][row_id] = {"name": rb.text(data.get("name")) or "Untitled type", "fields": data.get("fields") if isinstance(data.get("fields"), list) else []}
     path = f"{export['prefix']}/parts/{state['task_index']:04d}-meta.json"
@@ -634,7 +636,7 @@ async def _resolve_images(ids: list[str], org: dict[str, Any], export: dict[str,
 
 
 def _runbook_where(kind: str, org: dict[str, Any], include_restricted: bool) -> dict[str, Any]:
-    return {"organization_id": org["id"], **_restriction_filter(kind, include_restricted)}
+    return {"organization_id": org["id"], **assets.asset_where(KINDS[kind].get("asset_kind", "")), **_restriction_filter(kind, include_restricted)}
 
 
 def _runbook_row_included(kind: str, data: dict[str, Any], org: dict[str, Any], include_restricted: bool, meta: dict[str, Any]) -> bool:
@@ -850,6 +852,8 @@ async def docs_export_start(organization_ids: list[str], kinds: list[str] | None
     retention = normalize_retention_days(retention_days)
     org_ids = normalize_organization_ids(organization_ids)
     selected = normalize_kinds(kinds)
+    if {"configurations", "flexible_assets"} & set(selected):
+        await assets.require_ready()
     if include_passwords and "passwords" not in selected:
         raise UserError("Include the passwords kind to export password values")
     names = await _authorized_organizations(org_ids)
@@ -889,6 +893,8 @@ async def _advance(export_id: str, generation: str, fmt: str) -> dict[str, Any]:
     state = dict(export.get("state") or {})
     if not generation or state.get("generation") != generation or export.get("status") not in ACTIVE or export_format(export) != fmt:
         return {"id": export_id, "status": "superseded"}
+    if any({"configurations", "flexible_assets"} & set(org.get("kinds") or []) for org in export.get("plan") or []):
+        await assets.require_ready()
     noun = "runbook" if fmt == FORMAT_RUNBOOK else "export"
     execution_id = getattr(context, "execution_id", None)
     await _save(export_id, {"status": "running", **({"execution_id": str(execution_id)} if execution_id else {})})
@@ -1140,6 +1146,8 @@ async def docs_runbook_start(organization_ids: list[str], kinds: list[str] | Non
     retention = normalize_retention_days(retention_days)
     org_ids = normalize_organization_ids(organization_ids)
     selected = normalize_kinds(kinds, RUNBOOK_KIND_ORDER)
+    if {"configurations", "flexible_assets"} & set(selected):
+        await assets.require_ready()
     folders = normalize_filter_keys(folder_ids, org_ids)
     asset_types = normalize_filter_keys(asset_type_ids, org_ids)
     try:

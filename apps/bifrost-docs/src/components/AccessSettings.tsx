@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { tables, useWorkflowMutation } from "@/lib/data";
 import { queryAllPages, type TableQuery } from "@/lib/table-query";
+import { isBuiltInAssetType } from "@/lib/catalog";
 import { Check, Loader2, Pencil, Plus, RotateCcw, Search, Trash2, UserRound, Users } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
@@ -28,7 +29,7 @@ type AssetTypeGroup = { key: string; name: string; typeIds: string[] };
 /** Every custom asset type row, across all pages (each organization has its own copy of an IT Glue type). */
 export async function loadAssetTypeRows(): Promise<AssetTypeRow[]> {
   const rows = await queryAllPages(tables.query as TableQuery, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" });
-  return (rows ?? []).map(row => {
+  return (rows ?? []).filter(row => !isBuiltInAssetType(row.data)).map(row => {
     const data = row.data ?? {};
     const sourceId = String(data.source_id ?? "").trim();
     const key = String(data.source_system ?? "").toLowerCase() === "itglue" && sourceId ? `itglue:${sourceId}` : row.id;

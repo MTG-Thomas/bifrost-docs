@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from functions import exports
-from modules import docs_access, docs_secrets
+from modules import assets, docs_access, docs_secrets
 from modules import runbook_html as rb
 
 from test_exports import KEYRING, FakeDirectory, FakeFiles, FakeTables, FakeWorkflows, _caller, _zip
@@ -36,9 +36,11 @@ def _seed():
             "f-x": {"organization_id": "org-a", "name": "Hidden folder", "restricted": True},
         },
         "docs-password-folders": {"pf-1": {"organization_id": "org-a", "name": "Infrastructure", "restricted": False}},
-        "docs-configurations": {
-            "cfg-1": {"organization_id": "org-a", "name": "FW01", "hostname": "fw01", "primary_ip": "10.0.0.1", "warranty_expires_at": "2027-03-01"},
-            "cfg-2": {"organization_id": "org-a", "name": "Retired", "is_enabled": False},
+        assets.ASSETS_TABLE: {
+            "cfg-1": {"organization_id": "org-a", "name": "FW01", "hostname": "fw01", "primary_ip": "10.0.0.1", "warranty_expires_at": "2027-03-01", "asset_kind": "configurations"},
+            "cfg-2": {"organization_id": "org-a", "name": "Retired", "is_enabled": False, "asset_kind": "configurations"},
+            "fa-1": {"organization_id": "org-a", "flexible_asset_type_id": "type-1", "name": "Veeam", "restricted": False, "asset_kind": "flexible-assets",
+                     "traits": {"vendor": "Veeam", "nightly": True, "secret": "TOPSECRET", "notes": "<p>Runs at <b>2am</b></p>"}},
         },
         "docs-locations": {"loc-1": {"organization_id": "org-a", "name": "HQ", "address_1": "1 Main St", "city": "Austin", "region": "TX"}},
         "docs-passwords": {"pw-1": password},
@@ -50,8 +52,6 @@ def _seed():
             {"key": "secret", "name": "Admin password", "type": "Password"},
             {"key": "notes", "name": "Notes", "type": "Textbox"},
         ]}},
-        "docs-flexible-assets": {"fa-1": {"organization_id": "org-a", "flexible_asset_type_id": "type-1", "name": "Veeam", "restricted": False,
-                                          "traits": {"vendor": "Veeam", "nightly": True, "secret": "TOPSECRET", "notes": "<p>Runs at <b>2am</b></p>"}}},
         "docs-attachments": {
             "att-1": {"organization_id": "org-a", "parent_type": "documents", "parent_id": "doc-1", "file_name": "rack.png", "content_type": "image/png",
                       "size_bytes": len(PNG), "storage_location": "docs-content", "storage_path": "org-a/rack.png", "restricted": False},

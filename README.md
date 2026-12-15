@@ -113,6 +113,23 @@ After installing:
 
 To migrate from IT Glue, follow [docs/MIGRATING_FROM_ITGLUE.md](docs/MIGRATING_FROM_ITGLUE.md).
 
+## Upgrading to 0.4
+
+Finish active IT Glue imports and record syncs before updating. Open Docs as a
+provider Docs Administrator or platform administrator and select **Upgrade now**.
+The workflow copies configurations and custom assets into `docs-assets`, retaining
+record IDs and the existing grant keys. It compares each source row with its copy
+before enabling access. Refreshing shows the current phase. Other users see a
+waiting screen until verification finishes. On an empty install the first provider
+admin visit initializes the built-in configuration type automatically.
+
+A failed run keeps Docs locked. Resolve the reported conflict and use **Retry
+upgrade**. Matching copies are reused and conflicting rows stop the upgrade.
+Configurations explicitly marked restricted now require Docs Administrator access,
+including for direct table reads and deletes. The legacy tables stay private for recovery. Integrations reading tables directly
+must query `docs-assets` with `asset_kind` set to `configurations` or
+`flexible-assets`. The `docs_upsert_records` payload stays the same.
+
 ## Develop
 
 The repository contains no instance binding or credentials. Bind it to a non-production

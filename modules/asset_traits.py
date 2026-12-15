@@ -15,7 +15,7 @@ from typing import Any
 
 from bifrost import UserError, tables
 
-from modules import docs_access
+from modules import assets, docs_access
 
 TYPES_TABLE = "docs-flexible-asset-types"
 
@@ -144,6 +144,8 @@ def _validate_value(field: Mapping[str, Any], value: Any) -> None:
 
 
 async def _type(organization_id: str, type_id: str) -> dict[str, Any]:
+    if type_id == assets.CONFIGURATION_TYPE_ID:
+        raise UserError("The configuration type is reserved for configurations.")
     row = await tables.get(TYPES_TABLE, type_id)
     if row is None:
         raise UserError("Asset type not found")

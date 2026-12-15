@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catalogEnabledWhere, catalogEntry, catalogSearchWhere, relatedRecordPath } from "./catalog";
+import { assetKindForCatalogKind, catalogEnabledWhere, catalogEntry, catalogQueryWhere, catalogSearchWhere, isBuiltInAssetType, relatedRecordPath } from "./catalog";
 
 describe("catalog browse contracts", () => {
   it("uses a server-side contains filter against the resource's safe search field", () => {
@@ -25,5 +25,22 @@ describe("catalog browse contracts", () => {
     expect(catalogEnabledWhere("passwords")).toEqual({ archived: { ne: true } });
     expect(catalogEnabledWhere("passwords", true)).toEqual({});
     expect(catalogEnabledWhere("locations")).toEqual({ is_enabled: { ne: false } });
+  });
+});
+
+describe("unified documentation assets", () => {
+  it.each([
+    ["configurations", "configurations"],
+    ["flexible-assets", "flexible-assets"],
+  ] as const)("keeps %s logical while querying docs-assets as %s", (kind, assetKind) => {
+    expect(catalogEntry(kind).table).toBe("docs-assets");
+    expect(assetKindForCatalogKind(kind)).toBe(assetKind);
+    expect(catalogQueryWhere(catalogEntry(kind))).toEqual({ asset_kind: assetKind });
+  });
+
+  it("recognizes built-in type rows so custom-type surfaces can omit them", () => {
+    expect(isBuiltInAssetType({ builtin_kind: "configuration" })).toBe(true);
+    expect(isBuiltInAssetType({ builtin_kind: "flexible-asset" })).toBe(true);
+    expect(isBuiltInAssetType({ name: "Firewall" })).toBe(false);
   });
 });

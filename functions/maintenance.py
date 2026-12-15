@@ -8,7 +8,7 @@ from typing import Any
 
 from bifrost import UserError, context, tables, users, workflow
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules.itglue_api import attributes, scrub_secrets
 from modules.migration_core import (
     attr,
@@ -22,9 +22,8 @@ COMPACTABLE_TABLES = (
     "docs-documents",
     "docs-document-folders",
     "docs-password-folders",
-    "docs-configurations",
+    assets.ASSETS_TABLE,
     "docs-locations",
-    "docs-flexible-assets",
     "docs-flexible-asset-types",
     "docs-configuration-types",
     "docs-configuration-statuses",
@@ -109,6 +108,7 @@ def compact_row(table: str, data: dict[str, Any]) -> dict[str, Any]:
 async def docs_compact_stored_sources(table: str | None = None, after_id: str = "", budget_seconds: int = 240, dry_run: bool = False) -> dict[str, Any]:
     """Process tables in order from a cursor until the time budget ends; call again with the returned cursor."""
     _require_operator()
+    await assets.require_ready()
     if not dry_run:
         active = await tables.query("docs-migration-runs", where={"status": {"in": ["queued", "running"]}}, limit=1)
         if list(active.documents or []):

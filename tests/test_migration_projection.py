@@ -570,8 +570,10 @@ def test_domains_and_certificates_project_queryable_expiry_dates() -> None:
 
 def test_configuration_dates_become_columns() -> None:
     row = migration._domain_row(_spec("configurations"), {"id": "3", "attributes": {
-        "name": "Firewall", "warranty-expires-at": "2027-01-04", "purchased-at": "2024-01-04", "installed-at": "",
+        "name": "Firewall", "restricted": True, "warranty-expires-at": "2027-01-04", "purchased-at": "2024-01-04", "installed-at": "",
     }}, "org-a", "cfg-1")
+    assert row["restricted"] is True
+    assert row["asset_kind"] == "configurations"
     assert row["warranty_expires_at"] == "2027-01-04"
     assert row["purchased_at"] == "2024-01-04"
     assert row["installed_at"] is None

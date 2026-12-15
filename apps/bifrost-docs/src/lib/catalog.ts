@@ -22,15 +22,33 @@ export type CatalogEntry = {
   folder?: boolean;
 };
 
+/** The unified asset table retains the existing logical catalog kinds and URLs. */
+export type AssetKind = "configurations" | "flexible-assets";
+
+export function assetKindForCatalogKind(kind: CatalogKind): AssetKind | null {
+  return kind === "configurations" || kind === "flexible-assets" ? kind : null;
+}
+
+/** Apply this to every docs-assets list/count query to prevent cross-kind leakage. */
+export function catalogQueryWhere(entry: Pick<CatalogEntry, "kind">): Record<string, AssetKind> {
+  const assetKind = assetKindForCatalogKind(entry.kind);
+  return assetKind ? { asset_kind: assetKind } : {};
+}
+
+/** Built-in definitions are operational metadata, never user-managed custom types. */
+export function isBuiltInAssetType(row: Record<string, unknown> | undefined | null): boolean {
+  return typeof row?.builtin_kind === "string" && row.builtin_kind.trim().length > 0;
+}
+
 export const catalogEntries: CatalogEntry[] = [
   { kind: "documents", label: "Documents", singular: "Document", table: "docs-documents", description: "Runbooks, guides, and organization documentation.", searchField: "name", searchLabel: "document name", sourceUrl: true },
   { kind: "passwords", label: "Passwords", singular: "Password", table: "docs-passwords", description: "Credentials, one-time codes, and sign-in links.", searchField: "name", searchLabel: "record name", sourceUrl: true },
-  { kind: "configurations", label: "Configurations", singular: "Configuration", table: "docs-configurations", description: "Devices, servers, and network equipment.", searchField: "name", searchLabel: "configuration name" },
+  { kind: "configurations", label: "Configurations", singular: "Configuration", table: "docs-assets", description: "Devices, servers, and network equipment.", searchField: "name", searchLabel: "configuration name" },
   { kind: "locations", label: "Locations", singular: "Location", table: "docs-locations", description: "Offices, sites, and other places you support.", searchField: "name", searchLabel: "location name" },
   { kind: "domains", label: "Domains", singular: "Domain", table: "docs-domains", description: "Registered domains, registrars, and renewal dates.", searchField: "name", searchLabel: "domain name", sourceUrl: true },
   { kind: "ssl-certificates", label: "SSL certificates", singular: "SSL certificate", table: "docs-ssl-certificates", description: "Certificates, the hosts they protect, and when they expire.", searchField: "name", searchLabel: "certificate name", sourceUrl: true },
   { kind: "flexible-asset-types", label: "Flexible asset types", singular: "Flexible asset type", table: "docs-flexible-asset-types", description: "Custom asset types and field definitions.", searchField: "name", searchLabel: "asset type name" },
-  { kind: "flexible-assets", label: "Custom assets", singular: "Custom asset", table: "docs-flexible-assets", description: "Structured documentation organized by asset type.", searchField: "name", searchLabel: "asset name" },
+  { kind: "flexible-assets", label: "Custom assets", singular: "Custom asset", table: "docs-assets", description: "Structured documentation organized by asset type.", searchField: "name", searchLabel: "asset name" },
   { kind: "document-folders", label: "Document folders", singular: "Document folder", table: "docs-document-folders", description: "Folders for organizing documents.", searchField: "name", searchLabel: "folder name", folder: true },
   { kind: "password-folders", label: "Password folders", singular: "Password folder", table: "docs-password-folders", description: "Folders for organizing password metadata.", searchField: "name", searchLabel: "folder name", folder: true },
 ];

@@ -31,9 +31,9 @@ describe("Sidebar realtime data", () => {
   it.each(["org-a", ""])("counts enabled records and legacy native rows in sidebar scope %s", async (organizationId) => {
     mocks.organizationId = organizationId;
     const expected = organizationId ? 2 : 3;
-    const countTables = ["docs-passwords", "docs-locations", "docs-documents", "docs-configurations"];
+    const countTables = ["docs-passwords", "docs-locations", "docs-documents", "docs-assets"];
     mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown>; limit: number }) => {
-      if (!countTables.includes(table)) return response(table);
+      if (!countTables.includes(table) || options.where?.asset_kind === "flexible-assets") return response(table);
       const rows = [
         { id: "active", data: { organization_id: "org-a", is_enabled: true } as Record<string, unknown> },
         { id: "legacy", data: { organization_id: "org-a" } as Record<string, unknown> },
@@ -55,10 +55,11 @@ describe("Sidebar realtime data", () => {
         await waitFor(() => expect(screen.getByRole("link", { name }).querySelector(".tabular-nums")).toHaveTextContent(String(expected)));
         expect(screen.getByRole("link", { name }).querySelector(".tabular-nums")).toHaveAttribute("title", `${expected} enabled records`);
       }
-      for (const [table, options] of mocks.query.mock.calls.filter(([table]) => countTables.includes(table))) {
+      for (const [table, options] of mocks.query.mock.calls.filter(([table, options]) => countTables.includes(table) && options.where?.asset_kind !== "flexible-assets")) {
         expect(options.limit).toBe(1);
         expect(options.where).toEqual({
           is_enabled: { ne: false },
+          ...(table === "docs-assets" ? { asset_kind: "configurations" } : {}),
           ...(organizationId ? { organization_id: organizationId } : {}),
           ...(table === "docs-documents" || table === "docs-passwords" ? { archived: { ne: true } } : {}),
         });
@@ -175,9 +176,10 @@ describe("Sidebar realtime data", () => {
     mocks.organizationId = "";
     mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-asset-types"
       ? { table_id: "asset-types-uuid", documents: [
+        { id: "built-in", data: { name: "Configurations", builtin_kind: "configurations" } },
         { id: "type-a", data: { name: "Endpoints", source_system: "itglue", source_id: "source-type", organization_id: "org-a" } },
         { id: "type-b", data: { name: "Endpoints", source_system: "itglue", source_id: "source-type", organization_id: "org-b" } },
-      ], total: 2 }
+      ], total: 3 }
       : response(table));
     mocks.subscribe.mockReturnValue(vi.fn());
     const originalMatchMedia = window.matchMedia;
@@ -186,6 +188,10 @@ describe("Sidebar realtime data", () => {
 
     await waitFor(() => expect(screen.getAllByRole("link", { name: "Endpoints" })).toHaveLength(1));
     expect(screen.getByRole("link", { name: "Endpoints" })).toHaveAttribute("href", "/global/assets/type-a");
+    expect(screen.getByRole("link", { name: "Configurations" })).toHaveAttribute("href", "/global/configurations");
+    const order = screen.getAllByRole("link").map((link) => link.getAttribute("aria-label"));
+    expect(order.indexOf("Configurations")).toBeGreaterThan(order.indexOf("Documents"));
+    expect(order.indexOf("Configurations")).toBeLessThan(order.indexOf("Domains"));
     Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
   });
 
@@ -234,7 +240,7 @@ describe("Sidebar realtime data", () => {
   });
 
   it("shows enabled record counts for custom assets like every other entry", async () => {
-    mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-assets"
+    mocks.query.mockImplementation(async (table: string) => table === "docs-assets"
       ? { table_id: "assets-uuid", documents: [], total: 7 }
       : response(table));
     mocks.subscribe.mockReturnValue(vi.fn());
@@ -245,7 +251,7 @@ describe("Sidebar realtime data", () => {
       await waitFor(() => expect(screen.getByRole("link", { name: "Endpoints" }).querySelector(".tabular-nums")).toHaveTextContent("7"));
       expect(screen.getByRole("link", { name: "Endpoints" }).querySelector(".tabular-nums")).toHaveAttribute("title", "7 enabled records");
       expect(screen.getByRole("button", { name: /Custom Assets/ }).querySelector(".tabular-nums")).toHaveTextContent("7");
-      expect(mocks.query).toHaveBeenCalledWith("docs-flexible-assets", { limit: 1, where: { is_enabled: { ne: false }, organization_id: "org-a", flexible_asset_type_id: { in: ["type-1"] } } });
+      expect(mocks.query).toHaveBeenCalledWith("docs-assets", { limit: 1, where: { is_enabled: { ne: false }, organization_id: "org-a", asset_kind: "flexible-assets", flexible_asset_type_id: { in: ["type-1"] } } });
       // Counted tables join the realtime subscription so the badge stays current.
       await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("assets-uuid", expect.anything(), expect.any(Function), expect.any(Function)));
     } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }

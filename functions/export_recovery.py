@@ -21,7 +21,7 @@ from bifrost import UserError, config, context, files, integrations, tables, too
 from functions.migration import (
     ACTIVE_STATUSES, ATTACHMENTS_TABLE, FILE_ORG_GRANTS_TABLE, ITEMS_TABLE,
     TRANSFER_VERSION, _absolute_platform_url, _attachment_storage_path, _data,
-    _get_run, _hydrate_resource, _included_of_type, _now, _require_migration_operator,
+    _get_run, _hydrate_resource, _included_of_type, _is_source_owned_destination, _now, _require_migration_operator,
     _update_run,
 )
 from modules import assets, docs_access
@@ -291,7 +291,7 @@ async def _plan_page(run_id: str, state: dict[str, Any]) -> None:
         spec = next(spec for spec in RESOURCE_SPECS if spec.name == kind)
         destination_id = stable_id(target, kind, parent_id)
         parent = _data(await tables.get(spec.table, destination_id))
-        if parent.get("source_system") != "itglue" or parent.get("organization_id") != target or str(parent.get("source_id")) != parent_id:
+        if not _is_source_owned_destination(parent, target, parent_id, spec=spec):
             # A failed parent is not permission to attach bytes to a missing or
             # repointed destination. It remains an ordinary migration failure.
             continue
@@ -477,8 +477,7 @@ def _open_archive(url: str, connection: Any) -> tuple[RemoteZipReader, zipfile.Z
 async def _verify_parent(group: dict[str, Any], record: dict[str, Any]) -> None:
     spec = next(spec for spec in RESOURCE_SPECS if spec.name == record["kind"])
     parent = _data(await tables.get(spec.table, record["parent_id"]))
-    if (parent.get("source_system") != "itglue" or parent.get("organization_id") != group["target_org"]
-            or str(parent.get("source_id")) != record["parent_source_id"]
+    if (not _is_source_owned_destination(parent, group["target_org"], record["parent_source_id"], spec=spec)
             or bool(parent.get("restricted")) != record["restricted"]):
         raise UserError("The destination parent or its restriction changed; restart recovery to rebuild its file plan")
 

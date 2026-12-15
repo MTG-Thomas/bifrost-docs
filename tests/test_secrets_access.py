@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from functions import access, catalog, secrets
-from modules import docs_access, docs_secrets
+from modules import assets, docs_access, docs_secrets
 
 KEYRING = (1, {1: b"k" * 32})
 
@@ -100,7 +100,7 @@ def test_customer_search_and_index_follow_type_grants(monkeypatch, docs_grants):
     monkeypatch.setattr(catalog, "tables", SimpleNamespace(query=query))
     docs_grants.type_keys = ["configurations"]
     asyncio.run(catalog.docs_search_catalog("vpn"))
-    assert "docs-passwords" not in queried and "docs-documents" not in queried and "docs-configurations" in queried
+    assert "docs-passwords" not in queried and "docs-documents" not in queried and assets.ASSETS_TABLE in queried
     assert asyncio.run(catalog.docs_document_index()) == {"organization_id": "org-a", "folders": [], "documents": []}
 
 

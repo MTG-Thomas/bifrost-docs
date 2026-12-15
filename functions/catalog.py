@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from bifrost import UserError, context, organizations, tables, tool, workflow
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules.docs_access import allowed_types, caller_is_docs_admin, is_unrestricted, type_allowed
 
 
@@ -82,6 +82,7 @@ async def docs_search_catalog(
     limit_per_type: int = 10,
 ) -> dict[str, Any]:
     """Return bounded, attributable catalog matches for agent answers."""
+    await assets.require_ready()
     text = (query or "").strip()
     if len(text) < 2:
         raise UserError("Search query must contain at least two characters")
@@ -100,12 +101,12 @@ async def docs_search_catalog(
 
     specs = (
         ("document", "docs-documents", "name", "content"),
-        ("configuration", "docs-configurations", "name", "hostname"),
+        ("configuration", assets.ASSETS_TABLE, "name", "hostname", "configurations"),
         ("location", "docs-locations", "name", "city"),
-        ("flexible_asset", "docs-flexible-assets", "name", None),
+        ("flexible_asset", assets.ASSETS_TABLE, "name", None, "flexible-assets"),
         ("password_metadata", "docs-passwords", "name", "username"),
         ("domain", "docs-domains", "name", "registrar_name"),
-        ("ssl_certificate", "docs-ssl-certificates", "name", "host"),
+        ("ssl_certificate", "docs-ssl-certificates", "name", "host", None),
     )
     destination_routes = {
         "document": "documents",
@@ -121,9 +122,10 @@ async def docs_search_catalog(
     include_restricted = await caller_is_docs_admin()
     granted = await allowed_types(target_org_id)
     type_keys = {"document": "documents", "configuration": "configurations", "location": "locations", "flexible_asset": "flexible-assets", "password_metadata": "passwords", "domain": "domains", "ssl_certificate": "ssl-certificates"}
-    restricted_tables = {"docs-documents", "docs-passwords", "docs-flexible-assets", "docs-domains", "docs-ssl-certificates"}
+    restricted_tables = {"docs-documents", "docs-passwords", assets.ASSETS_TABLE, "docs-domains", "docs-ssl-certificates"}
     results: list[dict[str, Any]] = []
-    for resource_type, table_name, name_field, secondary_field in specs:
+    specs = tuple(item if len(item) == 5 else (*item, None) for item in specs)
+    for resource_type, table_name, name_field, secondary_field, asset_kind in specs:
         if resource_type != "flexible_asset" and not type_allowed(granted, type_keys[resource_type]):
             continue
         seen: set[str] = set()
@@ -136,6 +138,7 @@ async def docs_search_catalog(
                 where={
                     "organization_id": target_org_id,
                     field: {"contains": text},
+                    **(assets.asset_where(asset_kind) if asset_kind else {}),
                     **({} if include_restricted or table_name not in restricted_tables else {"restricted": False}),
                 },
                 order_by="updated_at",

@@ -19,18 +19,18 @@ from bifrost import UserError, context, organizations, tables, tool
 
 from functions.document_mutations import docs_bulk_archive_documents, docs_update_document
 from functions.revisions import EDITABLE_KINDS, _audit, _authorized_record, docs_update_record
-from modules import docs_access, revisions
+from modules import assets, docs_access, revisions
 from modules.document_metadata import METADATA_FIELDS
 
 # kind -> (table, summary fields returned by find)
 KINDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "documents": ("docs-documents", ("status", "folder_id", *METADATA_FIELDS)),
     "passwords": ("docs-passwords", ("username", "url", "category_name", "has_password", "has_totp")),  # the password's url is returned as "website"
-    "configurations": ("docs-configurations", ("hostname", "configuration_type_name", "configuration_status_name", "manufacturer_name", "model_name", "serial_number", "warranty_expires_at")),
+    "configurations": (assets.ASSETS_TABLE, ("hostname", "configuration_type_name", "configuration_status_name", "manufacturer_name", "model_name", "serial_number", "warranty_expires_at")),
     "locations": ("docs-locations", ("city", "region", "country")),
     "domains": ("docs-domains", ("registrar_name", "expires_on")),
     "ssl-certificates": ("docs-ssl-certificates", ("host", "issued_by", "valid_until")),
-    "flexible-assets": ("docs-flexible-assets", ("flexible_asset_type_id",)),
+    "flexible-assets": (assets.ASSETS_TABLE, ("flexible_asset_type_id",)),
 }
 _HIDDEN = {"raw", "secret_algorithm", "secret_key_version", "secret_nonce", "secret_ciphertext", "secret_fields", "rendered_content", "source_refs", "interfaces", "certificate"}
 _MAX_FIND = 200
@@ -91,6 +91,8 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
                                   flexible_asset_type_id: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]:
     await _require_provider_staff()
     table, summary_fields = _kind(kind)
+    if kind in assets.KINDS:
+        await assets.require_ready()
     limit = max(1, min(int(limit or 100), _MAX_FIND))
     offset = max(0, int(offset or 0))
     staff_types, staff_orgs = await docs_access.staff_scope()
@@ -108,6 +110,8 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
         where["archived"] = bool(archived)
     if flexible_asset_type_id:
         where["flexible_asset_type_id"] = str(flexible_asset_type_id)
+    if kind in assets.KINDS:
+        where.update(assets.asset_where(kind))
     include_restricted = await docs_access.caller_is_docs_admin()
     page = await tables.query(table, where=where or None, order_by="name", order_dir="asc", limit=limit, offset=offset)
     names = await _organization_names()
@@ -119,7 +123,9 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
             continue
         if kind == "flexible-assets" and not docs_access.type_allowed(staff_types, kind, str(data.get("flexible_asset_type_id") or "")):
             continue
-        if not include_restricted and not docs_access.is_unrestricted(data) and "restricted" in data:
+        if not assets.matches_kind(kind, data):
+            continue
+        if not include_restricted and (kind in assets.KINDS or "restricted" in data) and not docs_access.is_unrestricted(data):
             continue
         item = {"id": str(row.id), "organization_id": org_id, "organization_name": names.get(org_id, org_id), "name": data.get("name"),
                 "archived": bool(data.get("archived")), "restricted": bool(data.get("restricted")), "source_system": data.get("source_system"),
@@ -140,6 +146,8 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
 async def docs_agent_get_record(kind: str, record_id: str) -> dict[str, Any]:
     await _require_provider_staff()
     _kind(kind)
+    if kind in assets.KINDS:
+        await assets.require_ready()
     row_id, data, org_id = await _authorized_record(kind, record_id, write=False)
     record = {key: value for key, value in data.items() if key not in _HIDDEN}
     if kind == "documents":
@@ -158,6 +166,8 @@ async def docs_agent_get_record(kind: str, record_id: str) -> dict[str, Any]:
 async def docs_agent_update_records(kind: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
     await _require_provider_staff()
     _kind(kind)
+    if kind in assets.KINDS:
+        await assets.require_ready()
     await docs_access.require_editor("Editing records")
     if kind != "documents" and kind not in EDITABLE_KINDS:
         raise UserError("This kind of record cannot be edited here")
@@ -202,6 +212,8 @@ async def docs_agent_update_records(kind: str, changes: list[dict[str, Any]]) ->
 async def docs_agent_set_archived(kind: str, record_ids: list[str], archived: bool = True) -> dict[str, Any]:
     await _require_provider_staff()
     table, _ = _kind(kind)
+    if kind in assets.KINDS:
+        await assets.require_ready()
     await docs_access.require_editor("Archiving records")
     ids = list(dict.fromkeys(str(value).strip() for value in record_ids or [] if str(value).strip()))
     if not ids:

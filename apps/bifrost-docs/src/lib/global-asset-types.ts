@@ -1,4 +1,4 @@
-import { enabledRecordWhere } from "./catalog";
+import { catalogQueryWhere, enabledRecordWhere, isBuiltInAssetType } from "./catalog";
 import { loadTableCountsSnapshot, queryAllPages, type PageQueryOptions, type TableCountOptions, type TableCountTarget, type TableDocument, type TableQuery, type TableCountsSnapshot } from "./table-query";
 
 export type GlobalAssetTypeGroup = {
@@ -56,7 +56,7 @@ export async function loadGlobalAssetTypeGroups(
     },
     options,
   );
-  return rows === null ? null : groupGlobalAssetTypes(rows);
+  return rows === null ? null : groupGlobalAssetTypes(rows.filter((row) => !isBuiltInAssetType(row.data)));
 }
 
 /** Keep an organization route pinned to its own copied type; global routes aggregate a source group. */
@@ -78,8 +78,8 @@ export function globalAssetTypeGroup(groups: GlobalAssetTypeGroup[], routeTypeId
  */
 export function assetTypeCountQuery(groups: Array<Pick<GlobalAssetTypeGroup, "id" | "typeIds">>, organizationId: string): { targets: TableCountTarget[]; sharedWhere: Record<string, unknown> } {
   return {
-    targets: groups.map((group) => ({ key: group.id, table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: group.typeIds } } })),
-    sharedWhere: { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
+    targets: groups.map((group) => ({ key: group.id, table: "docs-assets", where: { flexible_asset_type_id: { in: group.typeIds } } })),
+    sharedWhere: { ...enabledRecordWhere(), ...catalogQueryWhere({ kind: "flexible-assets" }), ...(organizationId ? { organization_id: organizationId } : {}) },
   };
 }
 

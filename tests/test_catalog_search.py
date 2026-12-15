@@ -5,6 +5,7 @@ import pytest
 from bifrost import UserError
 
 from functions import catalog
+from modules import assets
 
 
 @pytest.fixture(autouse=True)
@@ -18,9 +19,9 @@ def _docs_admin(monkeypatch, request):
 
 @pytest.mark.parametrize(('table_name', 'resource_type', 'route'), [
     ('docs-documents', 'document', 'documents'),
-    ('docs-configurations', 'configuration', 'configurations'),
+    (assets.ASSETS_TABLE, 'configuration', 'configurations'),
     ('docs-locations', 'location', 'locations'),
-    ('docs-flexible-assets', 'flexible_asset', 'flexible-assets'),
+    (assets.ASSETS_TABLE, 'flexible_asset', 'flexible-assets'),
     ('docs-passwords', 'password_metadata', 'passwords'),
 ])
 def test_catalog_supplies_citable_destination_links_without_source_secrets(monkeypatch, table_name, resource_type, route):
@@ -30,10 +31,13 @@ def test_catalog_supplies_citable_destination_links_without_source_secrets(monke
         calls.append(options)
         row = SimpleNamespace(id='record-1', updated_at=None, data={
             'organization_id': 'customer-a', 'name': 'Example record',
+            **({'asset_kind': 'configurations'} if resource_type == 'configuration' else
+               {'asset_kind': 'flexible-assets', 'flexible_asset_type_id': 'type-1'} if resource_type == 'flexible_asset' else {}),
             'source_url': 'https://source.invalid/never-use-as-destination',
             'password': 'source-secret-must-not-be-returned',
         })
-        return SimpleNamespace(documents=[row] if table == table_name else [])
+        requested_kind = options.get('where', {}).get('asset_kind')
+        return SimpleNamespace(documents=[row] if table == table_name and (not requested_kind or row.data.get('asset_kind') == requested_kind) else [])
 
     monkeypatch.setattr(catalog, 'context', SimpleNamespace(
         org_id='customer-a', is_platform_admin=False,
@@ -103,7 +107,7 @@ def test_restricted_rows_are_searched_only_for_docs_administrators(monkeypatch, 
     monkeypatch.setattr(catalog, 'tables', SimpleNamespace(query=query))
     asyncio.run(catalog.docs_search_catalog('Example'))
     for table, where in calls:
-        guarded = table in {'docs-documents', 'docs-passwords', 'docs-flexible-assets'}
+        guarded = table in {'docs-documents', 'docs-passwords', assets.ASSETS_TABLE}
         assert ('restricted' in where) == (guarded and not admin)
         if 'restricted' in where:
             assert where['restricted'] is False

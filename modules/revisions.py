@@ -16,7 +16,7 @@ from typing import Any
 
 from bifrost import context, tables
 
-from modules import docs_access
+from modules import assets, docs_access
 
 REVISIONS_TABLE = "docs-revisions"
 KEEP_PER_RECORD = 50
@@ -25,13 +25,13 @@ SECRET_FIELDS = ("secret_algorithm", "secret_key_version", "secret_nonce", "secr
 # kind -> (table, tracked fields). Edit and restore touch only these fields.
 TRACKED: dict[str, tuple[str, tuple[str, ...]]] = {
     "documents": ("docs-documents", ("name", "content", "folder_id", "version_label", "owner", "last_reviewed_at", "next_review_at")),
-    "configurations": ("docs-configurations", ("name", "hostname", "serial_number", "asset_tag", "manufacturer_name", "model_name", "ip_address",
+    "configurations": (assets.ASSETS_TABLE, ("name", "hostname", "serial_number", "asset_tag", "manufacturer_name", "model_name", "ip_address",
                                                "mac_address", "notes", "configuration_type_name", "configuration_status_name", "warranty_expires_at",
                                                "primary_ip", "interfaces", "purchased_at", "installed_at", "is_enabled")),
     "locations": ("docs-locations", ("name", "notes", "address_1", "address_2", "city", "region", "postal_code", "country", "phone")),
     "domains": ("docs-domains", ("name", "registrar_name", "expires_on", "notes")),
     "ssl-certificates": ("docs-ssl-certificates", ("name", "host", "issued_by", "valid_until", "notes")),
-    "flexible-assets": ("docs-flexible-assets", ("name", "flexible_asset_type_id", "traits", "is_enabled")),
+    "flexible-assets": (assets.ASSETS_TABLE, ("name", "flexible_asset_type_id", "traits", "is_enabled")),
     "passwords": ("docs-passwords", ("name", "username", "url", "category_name", "folder_id", *SECRET_FIELDS)),
 }
 
@@ -102,7 +102,7 @@ async def record(kind: str, record_id: str, organization_id: str, before: dict[s
         "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
         "values": snapshot(kind, before),
     }, id=revision_id, scope=organization_id)
-    await _prune(record_id, organization_id)
+    await _prune(kind, record_id, organization_id)
     return revision_id
 
 
@@ -111,14 +111,14 @@ async def get(revision_id: str) -> dict[str, Any] | None:
     return dict(row.data) if row is not None and isinstance(row.data, dict) else None
 
 
-async def history(record_id: str, organization_id: str) -> list[tuple[str, dict[str, Any]]]:
-    page = await tables.query(REVISIONS_TABLE, where={"record_id": record_id, "organization_id": organization_id},
+async def history(kind: str, record_id: str, organization_id: str) -> list[tuple[str, dict[str, Any]]]:
+    page = await tables.query(REVISIONS_TABLE, where={"kind": kind, "record_id": record_id, "organization_id": organization_id},
                               order_by="created_at", order_dir="desc", limit=KEEP_PER_RECORD + 25, scope=organization_id)
     return [(str(row.id), row.data if isinstance(row.data, dict) else {}) for row in page.documents or []]
 
 
-async def _prune(record_id: str, organization_id: str) -> None:
-    rows = await history(record_id, organization_id)
+async def _prune(kind: str, record_id: str, organization_id: str) -> None:
+    rows = await history(kind, record_id, organization_id)
     stale = [row_id for row_id, _ in rows[KEEP_PER_RECORD:]]
     for row_id in stale:
         await tables.delete_document(REVISIONS_TABLE, row_id, scope=organization_id)

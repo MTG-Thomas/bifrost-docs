@@ -3,7 +3,7 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import { FileText, History, Home, KeyRound, Layers, MapPin, PanelLeft, PanelLeftClose, Search, Server, X, Globe, ShieldCheck } from "lucide-react";
 import { tables } from "@/lib/data";
 import { cn } from "@/lib/ds-utils";
-import { enabledRecordWhere, isCatalogKind } from "@/lib/catalog";
+import { catalogEntry, catalogQueryWhere, enabledRecordWhere, isBuiltInAssetType, isCatalogKind, type CatalogKind } from "@/lib/catalog";
 import { canSeeType, useMyAccess } from "@/lib/docs-settings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,8 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
-import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
-import { loadAssetTypeCounts, loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
+import { loadTableCountsSnapshot, queryAllPages, type TableQuery } from "@/lib/table-query";
+import { groupGlobalAssetTypes, loadAssetTypeCounts } from "@/lib/global-asset-types";
 import { useTableInvalidations } from "@/lib/table-realtime";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 import { useSidebarCollapse } from "./useSidebarCollapse";
@@ -32,14 +32,12 @@ type SidebarCounts = Record<string, number>;
 /** Counted like their lists: archived rows are hidden by default. */
 const ARCHIVED_HIDDEN = new Set(["documents", "passwords", "domains", "ssl-certificates"]);
 
-const CORE_TABLES: Array<{ kind: string; table: string }> = [
-  { kind: "passwords", table: "docs-passwords" },
-  { kind: "locations", table: "docs-locations" },
-  { kind: "documents", table: "docs-documents" },
-  { kind: "configurations", table: "docs-configurations" },
-  { kind: "domains", table: "docs-domains" },
-  { kind: "ssl-certificates", table: "docs-ssl-certificates" },
-];
+const CORE_KINDS: CatalogKind[] = ["passwords", "locations", "documents", "configurations", "domains", "ssl-certificates"];
+const CORE_TARGETS = CORE_KINDS.map((kind) => ({
+  key: kind,
+  table: catalogEntry(kind).table,
+  where: ARCHIVED_HIDDEN.has(kind) ? { archived: { ne: true } } : catalogQueryWhere({ kind }),
+}));
 
 function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
   const [counts, setCounts] = useState<SidebarCounts>({});
@@ -60,7 +58,7 @@ function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
-      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table, ...(ARCHIVED_HIDDEN.has(kind) ? { where: { archived: { ne: true } } } : {}) })),
+      CORE_TARGETS,
       { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     )
@@ -79,6 +77,7 @@ type SidebarAssetType = { id: string; name: string; count: number };
 /** Asset types plus their enabled record counts, counted the same way as the core entries. */
 function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
   const [types, setTypes] = useState<SidebarAssetType[]>([]);
+  const [configurationName, setConfigurationName] = useState(catalogEntry("configurations").label);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -95,11 +94,15 @@ function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
     let tableId: string | null = null;
     if (!ready) return;
     setLoading(true); setError("");
-    loadGlobalAssetTypeGroups(tables.query as TableQuery, organizationId, {
+    queryAllPages(tables.query as TableQuery, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" }, {
       isCurrent: () => active,
       onTableResolved: (id) => { tableId = id; },
-    }).then(async (groups) => {
-      if (!active || groups === null) return;
+    }).then(async (rows) => {
+      if (!active || rows === null) return;
+      const builtin = rows.find((row) => row.data?.builtin_kind === "configurations");
+      const name = builtin?.data?.name;
+      setConfigurationName(typeof name === "string" && name.trim() ? name : catalogEntry("configurations").label);
+      const groups = groupGlobalAssetTypes(rows.filter((row) => !isBuiltInAssetType(row.data)));
       const counts = await loadAssetTypeCounts(tables.query as TableQuery, groups, organizationId, { isCurrent: () => active });
       if (!active) return;
       setTableIds([...new Set([...(tableId ? [tableId] : []), ...counts.tableIds])]);
@@ -115,7 +118,7 @@ function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
     return () => { active = false; };
   }, [organizationId, refresh, scope, ready, viewerId]);
   useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); }, 250, NAV_REFRESH_INTERVAL_MS);
-  return { types, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
+  return { types, configurationName, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
 function NavItem({
@@ -239,7 +242,7 @@ export function Sidebar({
   }, [setIsMobileMenuOpen]);
   const href = (kind: string) => organizationId ? `/org/${organizationId}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`;
   const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId, viewerId ?? "", settled);
-  const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId, viewerId ?? "", settled);
+  const { types, configurationName, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId, viewerId ?? "", settled);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
   const access = useMyAccess(organizationId);
   const visibleTypes = types.filter((item) => canSeeType(access, "flexible-assets", item.id));
@@ -289,7 +292,7 @@ export function Sidebar({
                 {canSeeType(access, "passwords") && <NavItem name="Passwords" href={href("passwords")} icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
                 {canSeeType(access, "locations") && <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
                 {canSeeType(access, "documents") && <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />}
-                {canSeeType(access, "configurations") && <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "configurations") && <NavItem name={configurationName} href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
                 {canSeeType(access, "domains") && <NavItem name="Domains" href={href("domains")} icon={Globe} count={counts.domains} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
                 {canSeeType(access, "ssl-certificates") && <NavItem name="SSL certificates" href={href("ssl-certificates")} icon={ShieldCheck} count={counts["ssl-certificates"]} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
               </NavSection>

@@ -91,3 +91,18 @@ def revision_store(monkeypatch):
     store = FakeRevisions()
     monkeypatch.setattr(revisions, "tables", store)
     return store
+
+
+@pytest.fixture(autouse=True)
+def completed_asset_upgrade(request, monkeypatch):
+    """Existing workflow tests exercise a fully initialized installation."""
+    if request.module.__name__.endswith("test_asset_upgrade"):
+        return
+    from modules import assets
+
+    class Complete:
+        async def get(self, table, row_id):
+            assert (table, row_id) == (assets.UPGRADES_TABLE, assets.UPGRADE_ID)
+            return SimpleNamespace(data={"state": "complete", "upgrade": assets.VERSION})
+
+    monkeypatch.setattr(assets, "tables", Complete())

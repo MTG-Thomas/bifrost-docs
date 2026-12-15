@@ -903,3 +903,25 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 600
+  f43c2150-c64e-4b20-a36b-f7e4a33fe4e0:
+    id: f43c2150-c64e-4b20-a36b-f7e4a33fe4e0
+    name: docs_upgrade_status
+    path: functions/upgrade.py
+    function_name: docs_upgrade_status
+    type: workflow
+    description: Check Docs readiness and show upgrade progress to provider administrators.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator", "Bifrost Docs Editor", "Bifrost Docs Reader"]
+    timeout_seconds: 120
+  f34bd613-43d5-483e-bc40-fc47c976731d:
+    id: f34bd613-43d5-483e-bc40-fc47c976731d
+    name: docs_run_upgrade
+    path: functions/upgrade.py
+    function_name: docs_run_upgrade
+    type: workflow
+    description: Copy and verify legacy configurations and custom assets for this Docs installation.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 86400
