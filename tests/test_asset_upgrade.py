@@ -296,8 +296,12 @@ async def test_migrates_grants_links_files_and_revision_values_and_retries_safel
     install.rows["docs-attachments"]["f"] = dict(organization_id="org-1", parent_type="configurations", parent_id="config-1",
                                                  storage_path="org-1/bifrost/configurations/config-1/file")
     await upgrade.docs_run_upgrade()
-    await upgrade._grants({"firewalls", assets.CONFIGURATION_TYPE_ID})
-    await upgrade._references()
+    async def ignore(**patch):
+        pass
+
+    tracker = upgrade._Progress(ignore)
+    await upgrade._grants({"firewalls", assets.CONFIGURATION_TYPE_ID}, tracker)
+    await upgrade._references(tracker)
     assert {row["principal_id"]: row["type_key"] for row in grants.values() if "principal_id" in row} == {
         "customer": assets.CONFIGURATION_TYPE_ID, "custom-only": "firewalls",
     }
@@ -307,3 +311,38 @@ async def test_migrates_grants_links_files_and_revision_values_and_retries_safel
     file = install.rows["docs-attachments"]["f"]
     assert file["parent_type"] == "flexible_assets" and file["flexible_asset_type_id"] == assets.CONFIGURATION_TYPE_ID
     assert file["storage_path"] == "org-1/bifrost/configurations/config-1/file"
+
+
+@pytest.mark.asyncio
+async def test_live_progress_counts_both_link_ends_attachments_and_expanded_grants(install, monkeypatch):
+    seed(install)
+    install.rows[upgrade.TYPES]["second"] = {"name": "Second"}
+    install.rows["docs-revisions"]["r"] = dict(kind="configurations", values={"hostname": "old"})
+    install.rows["docs-relationships"]["link"] = dict(source_type="configurations", target_type="configurations")
+    install.rows["docs-attachments"]["orphan"] = dict(parent_type="configurations", parent_id="missing")
+    install.rows[docs_access.GRANTS_TABLE]["old"] = dict(
+        organization_id="org-1", principal_kind="user", principal_id="u", type_key=docs_access.ALL_ASSETS)
+    install.rows[docs_access.STAFF_TABLE]["old"] = dict(
+        organization_id="provider", user_id="a", kind="type", value="configurations")
+    clock = iter(range(100))
+    monkeypatch.setattr(upgrade, "monotonic", lambda: next(clock))
+    original = install.update
+    counts = defaultdict(list)
+
+    async def running(_):
+        return SimpleNamespace(status="running")
+
+    async def update(table, row_id, changes):
+        await original(table, row_id, changes)
+        if table == assets.UPGRADES_TABLE and "step_processed" in changes:
+            status = await upgrade.docs_upgrade_status()
+            if status["step_total"]:
+                counts[status["step"]].append((status["step_processed"], status["step_total"]))
+
+    monkeypatch.setattr(upgrade, "workflows", SimpleNamespace(get=running))
+    monkeypatch.setattr(install, "update", update)
+    assert (await upgrade.docs_run_upgrade())["state"] == "complete"
+    assert list(counts) == list(range(1, 8))
+    assert counts[1][-1] == counts[7][-1] == (6, 6)
+    assert counts[2][-1] == counts[4][-1] == counts[6][-1] == (1, 1)
+    assert counts[3] == counts[5] == [(0, 2), (1, 2), (2, 2)]

@@ -2613,6 +2613,12 @@ tables:
         type: string
       - name: message
         type: string
+      - name: step
+        type: int
+      - name: step_processed
+        type: int
+      - name: step_total
+        type: int
       - name: processed
         type: int
       - name: total

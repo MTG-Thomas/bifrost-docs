@@ -1,6 +1,7 @@
 """Mandatory, installation-wide asset cutover. Retain both source tables for recovery."""
 from __future__ import annotations
 
+from time import monotonic
 from uuid import UUID, uuid5
 
 from bifrost import UserError, context, tables, workflow, workflows
@@ -36,8 +37,28 @@ SEED_TYPE = {
 }
 
 
-async def _count(table: str) -> int:
-    return (await tables.query(table, limit=1)).total
+async def _count(table: str, where: dict | None = None) -> int:
+    return (await tables.query(table, where=where, limit=1)).total
+
+
+class _Progress:
+    """Persist a step's exact counts at a bounded rate, including during long pages."""
+
+    def __init__(self, save):
+        self.save = save
+
+    async def start(self, step, phase, total):
+        self.total = total
+        self.done = 0
+        self.last = monotonic()
+        await self.save(step=step, phase=phase, step_processed=0, step_total=total)
+
+    async def advance(self, size=1, **patch):
+        self.done += size
+        now = monotonic()
+        if patch or self.done == self.total or now - self.last >= 1:
+            await self.save(step_processed=self.done, **patch)
+            self.last = now
 
 
 async def _latest(*, check_execution: bool = True) -> dict:
@@ -63,7 +84,7 @@ async def _latest(*, check_execution: bool = True) -> dict:
 def _public(run: dict, can_run: bool) -> dict:
     result = {"state": run["state"], "can_run": can_run, "phase": "", "processed": 0, "total": 0}
     if can_run:
-        result.update({k: run[k] for k in ("phase", "processed", "total", "message") if k in run})
+        result.update({k: run[k] for k in ("phase", "processed", "total", "message", "step", "step_processed", "step_total") if k in run})
     return result
 
 
@@ -120,18 +141,26 @@ async def _verified_patch(table: str, row, patch: dict) -> None:
         raise UserError(f"Could not verify the update to {table} on record {row.id}.")
 
 
-async def _references() -> None:
-    async for batch in _pages("docs-revisions", {"kind": "configurations"}):
+async def _references(progress: _Progress) -> None:
+    revisions = {"kind": "configurations"}
+    await progress.start(2, "Updating history", await _count("docs-revisions", revisions))
+    async for batch in _pages("docs-revisions", revisions):
         for row in batch:
             values = asset_fields("configurations", row.data["values"])
             if "restricted" not in row.data["values"]:
                 values.pop("restricted")
             await _verified_patch("docs-revisions", row, {"kind": "flexible-assets", "values": values})
-    for field in ("source_type", "target_type"):
-        async for batch in _pages("docs-relationships", {field: "configurations"}):
+            await progress.advance()
+    links = {field: {field: "configurations"} for field in ("source_type", "target_type")}
+    await progress.start(3, "Updating links", sum([await _count("docs-relationships", where) for where in links.values()]))
+    for field, where in links.items():
+        async for batch in _pages("docs-relationships", where):
             for row in batch:
                 await _verified_patch("docs-relationships", row, {field: "flexible_assets"})
-    async for batch in _pages("docs-attachments", {"parent_type": {"in": ["configurations", "flexible_assets", "flexible-assets"]}}):
+                await progress.advance()
+    attachments = {"parent_type": {"in": ["configurations", "flexible_assets", "flexible-assets"]}}
+    await progress.start(4, "Checking attachments", await _count("docs-attachments", attachments))
+    async for batch in _pages("docs-attachments", attachments):
         ids = {str(row.data.get("parent_id") or "") for row in batch} - {""}
         parents = {}
         if ids:
@@ -139,19 +168,19 @@ async def _references() -> None:
             parents = {str(parent.id): parent.data for parent in page.documents}
         for row in batch:
             parent = parents.get(str(row.data.get("parent_id")))
-            if not parent or parent["organization_id"] != row.data.get("organization_id"):
+            if parent and parent["organization_id"] == row.data.get("organization_id"):
                 # Never attach an orphaned file to a different tenant or record.
-                continue
-            type_id = parent.get("flexible_asset_type_id")
-            if (row.data["parent_type"] == "configurations") != (type_id == CONFIGURATION_TYPE_ID):
-                if row.data.get("flexible_asset_type_id") == type_id:
-                    continue
-                raise UserError(f"Conflicting attachment parent on record {row.id}.")
-            patch = {"parent_type": "flexible_assets", "flexible_asset_type_id": type_id}
-            await _verified_patch("docs-attachments", row, {k: v for k, v in patch.items() if row.data.get(k) != v})
+                type_id = parent.get("flexible_asset_type_id")
+                if (row.data["parent_type"] == "configurations") != (type_id == CONFIGURATION_TYPE_ID):
+                    if row.data.get("flexible_asset_type_id") != type_id:
+                        raise UserError(f"Conflicting attachment parent on record {row.id}.")
+                else:
+                    patch = {"parent_type": "flexible_assets", "flexible_asset_type_id": type_id}
+                    await _verified_patch("docs-attachments", row, {k: v for k, v in patch.items() if row.data.get(k) != v})
+            await progress.advance()
 
 
-async def _grants(type_ids: set[str]) -> None:
+async def _grants(type_ids: set[str], progress: _Progress) -> None:
     # Expand a legacy custom-only wildcard before retiring it. A principal
     # that already had both grants may retain the all-types wildcard.
     if type_ids.intersection({*docs_access.CORE_TYPES, "configurations", docs_access.ALL_ASSETS, "none"}):
@@ -161,6 +190,9 @@ async def _grants(type_ids: set[str]) -> None:
         where = {field: {"in": ["configurations", docs_access.ALL_ASSETS, CONFIGURATION_TYPE_ID]}}
         if staff:
             where["kind"] = "type"
+        step = 6 if staff else 5
+        phase = "Migrating staff permissions" if staff else "Migrating customer permissions"
+        await progress.start(step, phase, 0)
         groups = {}
         async for batch in _pages(table, where):
             for row in batch:
@@ -169,17 +201,30 @@ async def _grants(type_ids: set[str]) -> None:
                 kind = "staff" if staff else d["principal_kind"]
                 principal = d["user_id"] if staff else d["principal_id"]
                 groups.setdefault((org, kind, principal), []).append(row)
+        custom_targets = sorted(type_ids - {CONFIGURATION_TYPE_ID})
+        # A wildcard can expand into hundreds of separate grants. Count each
+        # verified target, or a single check for a retained/empty grant.
+        total = 0
+        for rows in groups.values():
+            keys = {row.data[field] for row in rows}
+            expand = not keys.intersection({"configurations", CONFIGURATION_TYPE_ID})
+            total += sum(max(1, len(custom_targets)) if expand and row.data[field] == docs_access.ALL_ASSETS else 1
+                         for row in rows)
+        if total:
+            await progress.start(step, phase, total)
         for (org, kind, principal), rows in groups.items():
             keys = {row.data[field] for row in rows}
             for row in rows:
                 old = row.data[field]
                 if old == CONFIGURATION_TYPE_ID:
+                    await progress.advance()
                     continue
                 if old == docs_access.ALL_ASSETS and keys.intersection({"configurations", CONFIGURATION_TYPE_ID}):
                     if kind in {"organization", "user"}:
                         await _verified_patch(table, row, docs_access.grant_file_prefixes(org, old))
+                    await progress.advance()
                     continue
-                targets = [CONFIGURATION_TYPE_ID] if old == "configurations" else sorted(type_ids - {CONFIGURATION_TYPE_ID})
+                targets = [CONFIGURATION_TYPE_ID] if old == "configurations" else custom_targets
                 if not targets and kind == "default":
                     targets = ["none"]
                 if not targets and kind == "organization":
@@ -187,7 +232,7 @@ async def _grants(type_ids: set[str]) -> None:
                     mode_id = stable_id(org, "type-grant-mode", org)
                     if not await tables.get(table, mode_id):
                         await tables.insert(table, {**row.data, "principal_kind": "mode", "type_key": "custom"}, id=mode_id)
-                for key in targets:
+                for index, key in enumerate(targets):
                     data = {**row.data, field: key}
                     if staff:
                         rid = stable_id(org, "staff-access", f"{principal}:type:{key}")
@@ -202,9 +247,12 @@ async def _grants(type_ids: set[str]) -> None:
                     identity = ("organization_id", "kind", "user_id", field) if staff else ("organization_id", "principal_kind", "principal_id", field)
                     if not saved or any(saved.data.get(k) != data.get(k) for k in identity):
                         raise UserError(f"Conflicting permission on {table} record {rid}.")
+                    if index + 1 < len(targets):
+                        await progress.advance()
                 await tables.delete_document(table, str(row.id))
                 if await tables.get(table, str(row.id)):
                     raise UserError("A legacy permission could not be retired. Retry the upgrade.")
+                await progress.advance()
 
 
 async def _transfer(table: str, kind: str, type_ids: set[str], *, verify: bool):
@@ -254,16 +302,18 @@ async def _run(previous: dict) -> dict:
         type_ids = await _seed_navigation()
         count = sum([await _count(table) for table, _, _ in SOURCES])
         await progress(total=count * 2)
+        tracker = _Progress(progress)
         for verify in (False, True):
             if verify:
-                await progress(phase="Updating links and history")
-                await _references()
-                await progress(phase="Migrating permissions")
-                await _grants(type_ids)
+                await _references(tracker)
+                await _grants(type_ids, tracker)
+            await tracker.start(7 if verify else 1, "Verifying records" if verify else "Copying records", count)
             for table, kind, phase in SOURCES:
-                await progress(phase="Verifying records" if verify else phase)
+                if not verify:
+                    await progress(phase=phase)
                 async for size in _transfer(table, kind, type_ids, verify=verify):
-                    await progress(processed=run["processed"] + size)
+                    await tracker.advance(size, processed=run["processed"] + size)
+        await tracker.start(7, "Checking final counts", 0)
         await _preflight()
         if run["processed"] != run["total"] or await _count(ASSETS_TABLE) != count:
             raise UserError("Asset counts changed during the upgrade. Review the source tables and retry.")

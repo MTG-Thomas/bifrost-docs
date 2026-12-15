@@ -36,6 +36,22 @@ describe("DocsUpgradeGate", () => {
     await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/upgrade.py::docs_run_upgrade", {}));
   });
 
+  it("shows persisted link counts independently of the asset copy counter", async () => {
+    mocks.mutate.mockResolvedValue({ ...mocks.status, state: "running", phase: "Updating links",
+      processed: 5, step: 3, step_processed: 3, step_total: 12 });
+    render(<DocsUpgradeGate>Docs</DocsUpgradeGate>);
+    expect(await screen.findByText("Step 3 of 7")).toBeVisible();
+    expect(screen.getByText("3 of 12 · 25%")).toBeVisible();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "25");
+  });
+
+  it("avoids a frozen percentage on legacy workers with no permission counts", async () => {
+    mocks.mutate.mockResolvedValue({ ...mocks.status, state: "running", phase: "Migrating permissions", processed: 5 });
+    render(<DocsUpgradeGate>Docs</DocsUpgradeGate>);
+    expect(await screen.findByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+    expect(screen.queryByText("50% complete")).toBeNull();
+  });
+
   it("recovers progress on refresh and opens only after verification", async () => {
     mocks.mutate.mockResolvedValueOnce({ ...mocks.status, state: "running", phase: "Verifying records", processed: 8 })
       .mockResolvedValue({ ...mocks.status, state: "complete" });

@@ -15,6 +15,9 @@ type UpgradeStatus = {
   phase: string;
   processed: number;
   total: number;
+  step?: number;
+  step_processed?: number;
+  step_total?: number;
   message?: string;
 };
 
@@ -24,9 +27,29 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-function progressLabel(status: UpgradeStatus) {
-  if (!status.total) return "Preparing the upgrade…";
-  return `${Math.min(100, Math.round((status.processed / status.total) * 100))}% complete`;
+function UpgradeProgress({ status }: { status: UpgradeStatus }) {
+  const { step, phase } = status;
+  // Older workers only count asset copies and verification. Their middle
+  // phases have no measurable total, so show activity instead of a frozen 50%.
+  const legacyBusy = !step && ["Updating links and history", "Migrating permissions"].includes(phase);
+  const total = step ? status.step_total : legacyBusy ? undefined : status.total;
+  const processed = step ? status.step_processed ?? 0 : status.processed;
+  const percent = total ? Math.min(100, Math.floor(100 * processed / total)) : undefined;
+  const count = total ? `${processed.toLocaleString()} of ${total.toLocaleString()}` : undefined;
+  return <div className="mt-6" aria-live="polite">
+    {step && <div className="mb-1 text-xs text-muted-foreground">Step {step} of 7</div>}
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span className="font-medium">{phase || "Preparing the upgrade"}</span>
+      <span className="text-muted-foreground tabular-nums">{percent === undefined
+        ? <Loader2 className="spin" size={15} aria-label="Working" />
+        : step ? `${count} · ${percent}%` : `${percent}% complete`}</span>
+    </div>
+    <div role="progressbar" aria-label={phase || "Preparing the upgrade"} aria-valuenow={percent} aria-valuetext={count}
+      className="h-2 overflow-hidden rounded-full bg-muted">
+      <div key={step} className={percent === undefined ? "h-full animate-pulse bg-primary/40" : "h-full rounded-full bg-primary transition-[width] duration-500"}
+        style={{ width: percent === undefined ? "100%" : `${percent}%` }} />
+    </div>
+  </div>;
 }
 
 /**
@@ -79,7 +102,7 @@ export function DocsUpgradeGate({ children }: { children: ReactNode }) {
     // The server performs the asset migration asynchronously and can keep this
     // call open for a long time. Enter the running state first so polling begins
     // immediately instead of waiting for the launch request to return.
-    setStatus((current) => ({ ...current, state: "running" }));
+    setStatus({ ...initialStatus, can_run: true, state: "running" });
     void runWorkflow.mutate({}).then(() => void refresh()).catch((failure) => {
       if (active.current && !complete.current) { setError(errorText(failure)); void refresh(); }
     });
@@ -107,10 +130,7 @@ export function DocsUpgradeGate({ children }: { children: ReactNode }) {
         </span>
         <div className="min-w-0"><h1 className="text-xl font-semibold tracking-tight">{title}</h1><p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p></div>
       </div>
-      {status.state === "running" && <div className="mt-6" aria-live="polite">
-        <div className="mb-2 flex justify-between gap-3 text-sm"><span className="font-medium">{status.phase || "Upgrading"}</span><span className="text-muted-foreground">{progressLabel(status)}</span></div>
-        <div role="progressbar" aria-label={status.phase || "Upgrading"} aria-valuenow={status.total ? Math.round(100 * status.processed / status.total) : undefined} className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${status.total ? Math.min(100, Math.round((status.processed / status.total) * 100)) : 12}%` }} /></div>
-      </div>}
+      {status.state === "running" && !waiting && <UpgradeProgress status={status} />}
       {error && <div className="mt-5"><BfAlert tone="danger" title="Upgrade status is unavailable">{error}</BfAlert></div>}
       <div className="mt-6 flex flex-wrap justify-end gap-2">
         {(error || failed) && <BfButton variant="secondary" onClick={() => void refresh()} icon={<RefreshCw size={15} />}>Check again</BfButton>}
