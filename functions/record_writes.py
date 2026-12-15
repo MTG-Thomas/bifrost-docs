@@ -13,10 +13,10 @@ from typing import Any
 from bifrost import UserError, tables, workflow
 
 from functions.catalog import docs_list_organizations
-from modules import docs_access, record_journal as journal, revisions
+from modules import assets, docs_access, record_journal as journal, revisions
 from modules.asset_traits import compatible_traits, validate_asset
 
-KINDS = {"configurations", "flexible-assets"}
+KINDS = assets.KINDS
 DATES = {"installed_at", "purchased_at", "warranty_expires_at"}
 
 
@@ -64,6 +64,11 @@ def _interfaces(value: Any) -> list:
 
 
 async def _clean(kind: str, org: str, existing: dict, values: dict, *, restore: bool = False) -> dict:
+    if kind == "configurations":
+        changes = _clean_configuration(existing, values, restore=restore)
+        if not existing:
+            changes["flexible_asset_type_id"] = assets.CONFIGURATION_TYPE_ID
+        return await validate_asset(org, existing, changes, restore=restore, validated_interfaces=True)
     if not isinstance(values, dict) or not values or set(values) - set(revisions.tracked(kind)[1]):
         raise UserError("Missing values or fields that cannot be edited")
     changes = dict(values)
@@ -71,22 +76,48 @@ async def _clean(kind: str, org: str, existing: dict, values: dict, *, restore: 
         changes["name"] = _text(changes.get("name"), "name", 1000)
     if "is_enabled" in changes and not isinstance(changes["is_enabled"], bool):
         raise UserError("is_enabled must be true or false")
-    if kind == "flexible-assets":
-        return await validate_asset(org, existing, changes, restore=restore)
-    for field, value in changes.items():
-        if field == "is_enabled" or value is None:
-            continue
-        if field in DATES:
-            changes[field] = _date(value, field)
+    return await validate_asset(org, existing, changes, restore=restore)
+
+
+def _clean_configuration(existing: dict, values: dict, *, restore: bool) -> dict:
+    """Accept the legacy configuration payload while persisting only traits."""
+    if "restricted" in values:
+        raise UserError("Missing values or fields that cannot be edited")
+    changes = assets.asset_fields("configurations", values)
+    if not changes or set(changes) - {"name", "traits", "is_enabled", "flexible_asset_type_id", "restricted"}:
+        raise UserError("Missing values or fields that cannot be edited")
+    if "name" in changes:
+        changes["name"] = _text(changes["name"], "name", 1000)
+    elif not existing:
+        changes["name"] = _text(None, "name", 1000)
+    if "is_enabled" in changes and not isinstance(changes["is_enabled"], bool):
+        raise UserError("is_enabled must be true or false")
+    incoming = changes.pop("traits", {})
+    if not isinstance(incoming, dict):
+        raise UserError("Invalid configuration traits")
+    traits = {}
+    for field, value in incoming.items():
+        if field not in assets.CONFIGURATION_FIELDS:
+            raise UserError("Missing values or fields that cannot be edited")
+        if value is None:
+            traits[field] = None
+        elif field in DATES:
+            traits[field] = _date(value, field)
         elif field == "interfaces":
-            changes[field] = _interfaces(value)
-        elif not isinstance(value, str) or len(value) > 100_000:
-            raise UserError(f"Invalid text for {field}")
+            traits[field] = _interfaces(value)
         elif field == "primary_ip":
             try:
-                changes[field] = str(ip_address(value.strip()))
+                traits[field] = str(ip_address(str(value).strip()))
             except ValueError:
                 raise UserError("Invalid primary IP address") from None
+        elif not isinstance(value, str) or len(value) > 100_000:
+            raise UserError(f"Invalid text for {field}")
+        else:
+            traits[field] = value
+    if incoming or restore:
+        changes["traits"] = traits
+    changes.pop("flexible_asset_type_id", None)
+    changes.pop("restricted", None)
     return changes
 
 
@@ -99,7 +130,7 @@ async def _write(kind: str, org: str, record_id: str, values: dict, *, action: s
 
     async def prepare():
         row = await tables.get(table, record_id, scope=org)
-        before = row.data if row else {}
+        before = row.data if row and assets.matches_kind(kind, row.data) else {}
         if row:
             if before.get("organization_id") != org or (identity and any(before.get(k) != v for k, v in identity.items())):
                 raise UserError("Record identity conflict")
@@ -110,7 +141,10 @@ async def _write(kind: str, org: str, record_id: str, values: dict, *, action: s
         elif not identity:
             raise UserError("Record not found")
         else:
-            await docs_access.require_type(org, kind, values.get("flexible_asset_type_id"))
+            await docs_access.require_type(
+                org, kind,
+                assets.CONFIGURATION_TYPE_ID if kind == "configurations" else values.get("flexible_asset_type_id"),
+            )
         requested = values
         if action == "restore":
             requested = {key: val for key, val in values.items() if val != before.get(key)}
@@ -146,6 +180,7 @@ async def _write(kind: str, org: str, record_id: str, values: dict, *, action: s
 @workflow(name="docs_create_record", description="Create a native configuration or custom asset with initial history.", category="Bifrost Docs")
 async def docs_create_record(kind: str, organization_id: str, request_id: str, values: dict[str, Any]) -> dict[str, Any]:
     await docs_access.require_editor("Creating a record")
+    await assets.require_ready()
     if kind not in KINDS or not isinstance(values, dict):
         raise UserError("Expected a configuration or custom asset")
     org = await _organization(organization_id)
@@ -155,19 +190,20 @@ async def docs_create_record(kind: str, organization_id: str, request_id: str, v
 
 
 async def _lookup(source: str, ids: list[str]) -> dict:
-    """Resolve source identities across both tables, independent of organization."""
+    """Resolve source identities across logical asset kinds, independent of organization."""
     matches = defaultdict(list)
-    for kind in sorted(KINDS):
-        cursor = None
-        while True:
-            rows = await tables.query(revisions.tracked(kind)[0],
-                                      where={"source_system": source, "source_id": {"in": ids}},
-                                      limit=500, after_document_id=cursor, skip_count=True)
-            for row in rows.documents:
-                matches[row.data["source_id"]].append((kind, str(row.id), row.data))
-            if len(rows.documents) < 500:
-                break
-            cursor = str(rows.documents[-1].id)
+    cursor = None
+    while True:
+        rows = await tables.query(assets.ASSETS_TABLE,
+                                  where={"source_system": source, "source_id": {"in": ids}},
+                                  limit=500, after_document_id=cursor, skip_count=True)
+        for row in rows.documents:
+            data = row.data if isinstance(row.data, dict) else {}
+            kind = "flexible-assets"
+            matches[str(data.get("source_id") or "")].append((kind, str(row.id), data))
+        if len(rows.documents) < 500:
+            break
+        cursor = str(rows.documents[-1].id)
     return matches
 
 
@@ -192,6 +228,8 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
         previous_kind, _, before = rows[0] if rows else (kind, rid, {})
         if before:
             await authorize(previous_kind, before)
+        if kind == "configurations" and before and assets.matches_kind(kind, before):
+            previous_kind = kind  # legacy input for the same type
         conversion = previous_kind != kind
         retype = (kind == "flexible-assets" and "flexible_asset_type_id" in values
                   and values["flexible_asset_type_id"] != before.get("flexible_asset_type_id"))
@@ -212,7 +250,7 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
             patch = {}
         changed = revisions.changed_fields(kind, before, {**before, **patch})
         if conversion:
-            changed.append("Record kind")
+            changed.append("Asset type")
         if before and before["organization_id"] != org:
             changed.append("Organization")
         return previous_kind, before, patch, changed
@@ -221,22 +259,22 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
     if matches and rid not in pending_ids and not (await prepare(matches))[-1]:
         return unchanged
     async with journal.exclusive(org, kind, rid):
-        # A concurrent sync can move the row to either table while this batch waits.
+        # A concurrent sync can change the asset kind while this batch waits.
         current = {}
-        for candidate in sorted(KINDS):
-            row = await tables.get(revisions.tracked(candidate)[0], rid)
-            if row:
-                if any(row.data.get(k) != v for k, v in identity.items()):
-                    raise UserError("Record identity conflict")
-                await authorize(candidate, row.data)
-                current[candidate] = row.data
+        row = await tables.get(assets.ASSETS_TABLE, rid)
+        if row and isinstance(row.data, dict):
+            row_kind = "flexible-assets"
+            if any(row.data.get(k) != v for k, v in identity.items()):
+                raise UserError("Record identity conflict")
+            await authorize(row_kind, row.data)
+            current[row_kind] = row.data
         pending = await journal.pending(org, kind, rid)
         if pending:
             target = pending["audit"]["entity_type"]
             destination = pending["audit"]["organization_id"]
             if destination not in orgs or pending["revision"]["organization_id"] not in orgs:
                 raise UserError("Record unavailable")
-            saved = current.get(target)
+            saved = current.get(target) or next(iter(current.values()), None)
             if saved is None and pending.get("previous_table"):
                 saved = current.get(pending["revision"]["kind"])
             await journal.finish(destination, target, rid, pending, saved or {})
@@ -259,6 +297,7 @@ async def _sync_one(source, item, matches, pending_ids, orgs, types):
 @workflow(name="docs_upsert_records", description="Sync a batch of configurations and custom assets by source system and source ID.", category="Bifrost Docs")
 async def docs_upsert_records(source_system: str, records: list[dict[str, Any]]) -> dict[str, Any]:
     await docs_access.require_editor("Syncing records")
+    await assets.require_ready()
     if not docs_access.caller_is_provider():
         raise UserError("Record sync requires a provider caller")
     source = _source(source_system)

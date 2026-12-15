@@ -17,7 +17,7 @@ describe("Administration page", () => {
     expect(screen.getByRole("heading", { name: "Administration" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Administration sections" });
     expect(within(nav).getByRole("link", { name: /Data operations/ })).toHaveAttribute("href", "/migration");
-    expect(within(nav).getByRole("link", { name: /Configuration types/ })).toHaveAttribute("href", "/settings/configuration-types");
+    expect(within(nav).getByRole("link", { name: /Asset types/ })).toHaveAttribute("href", "/settings/custom-asset-types");
     expect(within(nav).getByRole("link", { name: /Runbooks/ })).toHaveAttribute("href", "/runbook");
     expect(within(nav).getByRole("link", { name: /Audit trail/ })).toHaveAttribute("href", "/global/audit-trail");
     expect(within(nav).getByRole("link", { name: /Settings/ })).toHaveAttribute("href", "/settings");

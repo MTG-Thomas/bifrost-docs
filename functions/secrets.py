@@ -17,7 +17,7 @@ from typing import Any
 from bifrost import UserError, context, integrations, tables, workflow
 
 from functions.export_recovery import _open_archive, _source_api
-from modules import revisions
+from modules import assets, revisions
 from modules.docs_access import caller_is_provider, require_docs_admin, require_editor, require_type, require_unrestricted_or_admin
 from modules.docs_secrets import decrypt_with, encrypt_with, initialize_keyring, load_keyring, totp_code
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes
@@ -170,7 +170,7 @@ async def docs_secrets_backfill(after_id: str = "", budget_seconds: int = 240, f
                 await client.__aexit__(None, None, None)
 
 
-FLEXIBLE_ASSETS_TABLE = "docs-flexible-assets"
+FLEXIBLE_ASSETS_TABLE = assets.ASSETS_TABLE
 
 
 @workflow(name="docs_link_asset_passwords", description="Link custom asset password fields to their imported passwords so they can be revealed (rows imported before the link was stored).", category="Bifrost Docs Migration")
@@ -178,13 +178,14 @@ async def docs_link_asset_passwords(after_id: str = "", budget_seconds: int = 60
     await require_docs_admin("Linking asset passwords")
     if not caller_is_provider():
         raise UserError("Only provider administrators link asset passwords")
+    await assets.require_ready()
     deadline = time.monotonic() + max(10, min(int(budget_seconds), 1500))
     clients: dict[str, Any] = {}
     cursor = after_id or ""
     stats = {"scanned": 0, "linked": 0, "fields": 0, "already": 0, "no_secrets": 0, "missing_source": 0, "errors": 0}
     try:
         while time.monotonic() < deadline:
-            page = await tables.query(FLEXIBLE_ASSETS_TABLE, after_document_id=cursor, limit=100, skip_count=True)
+            page = await tables.query(FLEXIBLE_ASSETS_TABLE, where=assets.asset_where("flexible-assets"), after_document_id=cursor, limit=100, skip_count=True)
             rows = list(page.documents or [])
             for row in rows:
                 stats["scanned"] += 1

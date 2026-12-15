@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { assetIcon } from "@/components/AssetIcon";
+import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { FileText, History, Home, KeyRound, Layers, MapPin, PanelLeft, PanelLeftClose, Search, Server, X, Globe, ShieldCheck } from "lucide-react";
-import { tables } from "@/lib/data";
+import { FileText, Home, KeyRound, MapPin, PanelLeft, PanelLeftClose, Search, X, Globe, ShieldCheck } from "lucide-react";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { cn } from "@/lib/ds-utils";
 import { enabledRecordWhere, isCatalogKind } from "@/lib/catalog";
 import { canSeeType, useMyAccess } from "@/lib/docs-settings";
@@ -13,13 +14,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
-import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
-import { loadAssetTypeCounts, loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
+import { loadTableCountsSnapshot, queryAllPages, type TableQuery } from "@/lib/table-query";
+import { groupGlobalAssetTypes, loadAssetTypeCounts } from "@/lib/global-asset-types";
 import { useTableInvalidations } from "@/lib/table-realtime";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 import { useSidebarCollapse } from "./useSidebarCollapse";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { readNavSnapshot, writeNavSnapshot } from "@/lib/nav-snapshot";
+import { NAVIGATION_UPDATED_EVENT, NAVIGATION_WORKFLOW, normalizeNavigation, reconcileNavigation, type DocsNavigation } from "@/lib/navigation";
 
 /** Syncs and imports change rows continuously; recount the sidebar at most this often. */
 const NAV_REFRESH_INTERVAL_MS = 12_000;
@@ -29,16 +31,12 @@ import { ChevronDown } from "lucide-react";
 
 type SidebarCounts = Record<string, number>;
 
-/** Counted like their lists: archived rows are hidden by default. */
-const ARCHIVED_HIDDEN = new Set(["documents", "passwords", "domains", "ssl-certificates"]);
-
-const CORE_TABLES: Array<{ kind: string; table: string }> = [
-  { kind: "passwords", table: "docs-passwords" },
-  { kind: "locations", table: "docs-locations" },
-  { kind: "documents", table: "docs-documents" },
-  { kind: "configurations", table: "docs-configurations" },
-  { kind: "domains", table: "docs-domains" },
-  { kind: "ssl-certificates", table: "docs-ssl-certificates" },
+const CORE_TARGETS = [
+  { key: "passwords", table: "docs-passwords", where: { archived: { ne: true } } },
+  { key: "locations", table: "docs-locations", where: {} },
+  { key: "documents", table: "docs-documents", where: { archived: { ne: true } } },
+  { key: "domains", table: "docs-domains", where: { archived: { ne: true } } },
+  { key: "ssl-certificates", table: "docs-ssl-certificates", where: { archived: { ne: true } } },
 ];
 
 function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
@@ -60,7 +58,7 @@ function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
-      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table, ...(ARCHIVED_HIDDEN.has(kind) ? { where: { archived: { ne: true } } } : {}) })),
+      CORE_TARGETS,
       { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     )
@@ -74,7 +72,7 @@ function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
   return { counts, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
-type SidebarAssetType = { id: string; name: string; count: number };
+type SidebarAssetType = { id: string; name: string; icon?: string; count: number };
 
 /** Asset types plus their enabled record counts, counted the same way as the core entries. */
 function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
@@ -95,17 +93,18 @@ function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
     let tableId: string | null = null;
     if (!ready) return;
     setLoading(true); setError("");
-    loadGlobalAssetTypeGroups(tables.query as TableQuery, organizationId, {
+    queryAllPages(tables.query as TableQuery, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" }, {
       isCurrent: () => active,
       onTableResolved: (id) => { tableId = id; },
-    }).then(async (groups) => {
-      if (!active || groups === null) return;
+    }).then(async (rows) => {
+      if (!active || rows === null) return;
+      const groups = groupGlobalAssetTypes(rows);
       const counts = await loadAssetTypeCounts(tables.query as TableQuery, groups, organizationId, { isCurrent: () => active });
       if (!active) return;
       setTableIds([...new Set([...(tableId ? [tableId] : []), ...counts.tableIds])]);
       setTableScope(scope);
       setSnapshotScope(scope);
-      const next = groups.map((group) => ({ id: group.id, name: group.name, count: counts.counts[group.id] ?? 0 }));
+      const next = groups.map((group) => ({ id: group.id, name: group.name, icon: group.icon, count: counts.counts[group.id] ?? 0 }));
       setTypes(next);
       writeNavSnapshot(viewerId, scope, next);
       setLoading(false);
@@ -198,12 +197,10 @@ function NavSection({
   if (isCollapsed) return <div className="space-y-0.5">{children}</div>;
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <CollapsibleTrigger data-sidebar-section className="flex items-center justify-between w-full text-xs font-semibold uppercase hover:text-sidebar-foreground transition-colors">
-        <span className="flex items-center gap-2">
-          <span>{title}</span>
-          {count !== undefined && <Badge variant="secondary" className="tabular-nums" title={`${count.toLocaleString()} enabled records`}>{count.toLocaleString()}</Badge>}
-        </span>
-        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-200", isOpen ? "rotate-0" : "-rotate-90")} />
+      <CollapsibleTrigger data-sidebar-section className="flex items-center gap-1 w-full text-left text-xs font-semibold uppercase hover:text-sidebar-foreground transition-colors">
+        <span className="min-w-0 truncate" title={title}>{title}</span>
+        {count !== undefined && <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 tracking-normal tabular-nums text-secondary-foreground" title={`${count.toLocaleString()} enabled records`}>{count.toLocaleString()}</span>}
+        <ChevronDown className={cn("ml-auto h-3.5 w-3.5 shrink-0 transition-transform duration-200", isOpen ? "rotate-0" : "-rotate-90")} />
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-0.5 mt-1">{children}</CollapsibleContent>
     </Collapsible>
@@ -240,11 +237,50 @@ export function Sidebar({
   const href = (kind: string) => organizationId ? `/org/${organizationId}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`;
   const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId, viewerId ?? "", settled);
   const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId, viewerId ?? "", settled);
+  const navigationWorkflow = useWorkflowMutation<DocsNavigation>(NAVIGATION_WORKFLOW);
+  const [savedNavigation, setSavedNavigation] = useState<DocsNavigation | null>(null);
+  const [navigationError, setNavigationError] = useState("");
+  const [navigationRefresh, setNavigationRefresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    navigationWorkflow.mutate().then((result) => {
+      if (active) { setSavedNavigation(normalizeNavigation(result)); setNavigationError(""); }
+    }).catch((failure: unknown) => {
+      if (active) { setNavigationError(failure instanceof Error ? failure.message : String(failure)); }
+    });
+    return () => { active = false; };
+    // The workflow hook supplies a stable mutate function; reload only when explicitly requested.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigationRefresh]);
+  useEffect(() => {
+    const onNavigationUpdated = (event: Event) => {
+      const layout = (event as CustomEvent<unknown>).detail;
+      setSavedNavigation(normalizeNavigation(layout)); setNavigationError("");
+    };
+    window.addEventListener(NAVIGATION_UPDATED_EVENT, onNavigationUpdated);
+    return () => window.removeEventListener(NAVIGATION_UPDATED_EVENT, onNavigationUpdated);
+  }, []);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
   const access = useMyAccess(organizationId);
   const visibleTypes = types.filter((item) => canSeeType(access, "flexible-assets", item.id));
-  const customAssetCount = hasTypesSnapshot && !typesError ? visibleTypes.reduce((sum, item) => sum + item.count, 0) : undefined;
-  const loading = (!hasCountsSnapshot && !countsError) || (!hasTypesSnapshot && !typesError);
+  const navigationItems = useMemo(() => {
+    const native = ["passwords", "locations", "documents", "domains", "ssl-certificates"].filter((item) => canSeeType(access, item));
+    return [...native, ...visibleTypes.map((type) => `asset:${type.id}`)];
+  }, [access, visibleTypes]);
+  const navigationLayout = useMemo(() => savedNavigation ? reconcileNavigation(savedNavigation, navigationItems) : null, [savedNavigation, navigationItems]);
+  const navigationItem = (key: string) => {
+    const native = {
+      passwords: { name: "Passwords", icon: KeyRound, href: href("passwords"), count: counts.passwords },
+      locations: { name: "Locations", icon: MapPin, href: href("locations"), count: counts.locations },
+      documents: { name: "Documents", icon: FileText, href: href("documents"), count: counts.documents, isCurrent: documentCatalog || undefined },
+      domains: { name: "Domains", icon: Globe, href: href("domains"), count: counts.domains },
+      "ssl-certificates": { name: "SSL certificates", icon: ShieldCheck, href: href("ssl-certificates"), count: counts["ssl-certificates"] },
+    } as const;
+    if (key in native) return native[key as keyof typeof native];
+    const type = visibleTypes.find((item) => `asset:${item.id}` === key);
+    return type ? { name: type.name, icon: assetIcon(type.icon), href: organizationId ? `/org/${organizationId}/assets/${type.id}` : `/global/assets/${type.id}`, count: type.count } : null;
+  };
+  const loading = (!hasCountsSnapshot && !countsError) || (!hasTypesSnapshot && !typesError) || !savedNavigation;
 
   const navigation = (
       <aside
@@ -284,30 +320,22 @@ export function Sidebar({
           {(
             <div className="space-y-6">
               {countsError && <BfAlert tone="danger" title="Navigation counts could not load">{countsError}<div className="mt-2"><BfButton variant="secondary" onClick={retryCounts}>Retry</BfButton></div></BfAlert>}
+              {navigationError && <BfAlert tone="danger" title="Navigation layout could not load">{navigationError}<div className="mt-2"><BfButton variant="secondary" onClick={() => setNavigationRefresh((value) => value + 1)}>Retry</BfButton></div></BfAlert>}
               <NavItem name="Home" href={organizationId ? `/org/${organizationId}` : "/"} icon={Home} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-              <NavSection title="Core" isCollapsed={isCollapsed}>
-                {canSeeType(access, "passwords") && <NavItem name="Passwords" href={href("passwords")} icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
-                {canSeeType(access, "locations") && <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
-                {canSeeType(access, "documents") && <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />}
-                {canSeeType(access, "configurations") && <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
-                {canSeeType(access, "domains") && <NavItem name="Domains" href={href("domains")} icon={Globe} count={counts.domains} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
-                {canSeeType(access, "ssl-certificates") && <NavItem name="SSL certificates" href={href("ssl-certificates")} icon={ShieldCheck} count={counts["ssl-certificates"]} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
-              </NavSection>
-              <NavSection title="Custom Assets" isCollapsed={isCollapsed} count={customAssetCount}>
-                {typesError ? (
-                  !isCollapsed && <BfAlert tone="danger" title="Custom asset types could not load">{typesError}<div className="mt-2"><BfButton variant="secondary" onClick={retryTypes}>Retry</BfButton></div></BfAlert>
-                ) : !hasTypesSnapshot ? (
-                  !isCollapsed && <div className="space-y-2 px-3 py-1" aria-label="Loading custom asset types">{[0, 1, 2, 3].map(key => <div key={key} className="h-4 rounded bg-[var(--bf-cool)]" style={{ width: `${60 + key * 8}%` }} />)}</div>
-                ) : isCollapsed ? (
-                  <NavItem name="Custom assets" href={organizationId ? `/org/${organizationId}/assets` : "/global/flexible-assets"} icon={Layers} count={customAssetCount} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                ) : visibleTypes.length === 0 ? (
-                  !isCollapsed && <div className="px-3 py-2 text-sm text-muted-foreground">No custom asset types</div>
-                ) : (
-                  visibleTypes.map((item) => (
-                    <NavItem key={item.id} name={item.name} href={organizationId ? `/org/${organizationId}/assets/${item.id}` : `/global/assets/${item.id}`} icon={Layers} count={item.count} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                  ))
-                )}
-              </NavSection>
+              {typesError ? !isCollapsed && <BfAlert tone="danger" title="Asset types could not load">{typesError}<div className="mt-2"><BfButton variant="secondary" onClick={retryTypes}>Retry</BfButton></div></BfAlert> : null}
+              {!hasTypesSnapshot ? !isCollapsed && <div className="space-y-2 px-3 py-1" aria-label="Loading asset types">{[0, 1, 2, 3].map(key => <div key={key} className="h-4 rounded bg-[var(--bf-cool)]" style={{ width: `${60 + key * 8}%` }} />)}</div> : null}
+              {navigationLayout?.sections.map((section) => {
+                const entries = section.items.map(navigationItem).filter((item): item is NonNullable<typeof item> => item !== null);
+                const total = hasTypesSnapshot && !typesError ? entries.reduce((sum, item) => sum + (item.count ?? 0), 0) : undefined;
+                return <NavSection key={section.id} title={section.name} isCollapsed={isCollapsed} count={total}>{entries.map((item) => <NavItem key={item.href} {...item} onClick={closeMobileMenu} isCollapsed={isCollapsed} />)}</NavSection>;
+              })}
+              {navigationLayout?.unsectioned.length ? (
+                <div className="space-y-0.5">
+                  {navigationLayout.unsectioned.map(navigationItem).map(item => item && (
+                    <NavItem key={item.href} {...item} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                  ))}
+                </div>
+              ) : null}
             </div>
           )}
         </nav>

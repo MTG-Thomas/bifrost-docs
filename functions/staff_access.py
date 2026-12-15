@@ -23,7 +23,7 @@ from typing import Any
 
 from bifrost import UserError, context, organizations, roles, tables, users, workflow
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules.docs_access import ADMIN_ROLE, EDITOR_ROLE, READER_ROLE, STAFF_TABLE, grant_file_segment
 from modules.migration_core import stable_id
 
@@ -43,6 +43,7 @@ def _provider_org_id() -> str:
 
 async def _require_staff_admin(action: str) -> str:
     await docs_access.require_provider_admin(action, context)
+    await assets.require_ready()
     return _provider_org_id()
 
 
@@ -93,7 +94,9 @@ def file_prefixes(type_keys: list[str] | None, organization_ids: list[str]) -> l
     """Managed-file prefixes (``<org>/<itglue|bifrost>/<segment>``) for a staff member's limits."""
     if type_keys is None:
         return sorted(set(organization_ids))
-    segments = sorted({grant_file_segment(key) for key in type_keys})
+    segments = {grant_file_segment(key) for key in type_keys}
+    if docs_access.ALL_ASSETS in type_keys:
+        segments.add("configurations")
     return sorted({f"{org}/{source}/{segment}" for org in organization_ids for source in ("itglue", "bifrost") for segment in segments})
 
 
@@ -183,6 +186,7 @@ async def docs_set_staff_access(user_id: str, type_keys: list[str] | None = None
 
 @workflow(name="docs_refresh_staff_file_paths", description="Recompute limited staff members' managed-file prefixes (covers organizations added since). Runs daily.", category="Bifrost Docs")
 async def docs_refresh_staff_file_paths() -> dict[str, Any]:
+    await assets.require_ready()
     if not docs_access.caller_is_provider(context):
         raise UserError("Staff access is managed in the provider organization")
     org_id = _provider_org_id()

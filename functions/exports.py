@@ -38,7 +38,7 @@ from typing import Any
 
 from bifrost import UserError, context, files, organizations, tables, workflow, workflows
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules.document_metadata import METADATA_FIELDS
 from modules import runbook_html as rb
 from modules.docs_secrets import decrypt_with, load_keyring
@@ -72,7 +72,7 @@ RUNBOOK_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 RUNBOOK_MAX_IMAGES_BYTES = 150 * 1024 * 1024
 RUNBOOK_PAGE_SIZES = {"documents": 25}
 RUNBOOK_META_MAX_ROWS = 20_000
-RUNBOOK_KIND_ORDER = ("documents", "configurations", "locations", "passwords", "domains", "ssl_certificates", "flexible_assets")
+RUNBOOK_KIND_ORDER = ("documents", "locations", "passwords", "domains", "ssl_certificates", "flexible_assets")
 META_TASK = "_meta"
 _IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
                 "bmp": "image/bmp", "svg": "image/svg+xml"}
@@ -85,7 +85,7 @@ KINDS: dict[str, dict[str, Any]] = {
                   "columns": ["id", "organization_id", "name", "folder_id", "status", "visibility", "archived", "restricted", "published_at", *METADATA_FIELDS, *_SOURCE, "content"]},
     "document_folders": {"table": "docs-document-folders", "type_key": "documents", "restricted": True,
                          "columns": ["id", "organization_id", "name", "parent_id", "icon", "restricted", "source_system", "source_id"]},
-    "configurations": {"table": "docs-configurations", "type_key": "configurations", "restricted": False,
+    "configurations": {"table": assets.ASSETS_TABLE, "type_key": "configurations", "restricted": True,
                        "columns": ["id", "organization_id", "name", "hostname", "configuration_type_name", "configuration_status_name", "manufacturer_name", "model_name", "serial_number", "asset_tag", "ip_address", "primary_ip", "mac_address", "installed_at", "purchased_at", "warranty_expires_at", "is_enabled", "archived", "interfaces", "notes", "source_system", "source_id", "source_updated_at"]},
     "locations": {"table": "docs-locations", "type_key": "locations", "restricted": False,
                   "columns": ["id", "organization_id", "name", "address_1", "address_2", "city", "region", "postal_code", "country", "phone", "notes", "is_enabled", "archived", "source_system", "source_id", "source_updated_at"]},
@@ -99,12 +99,14 @@ KINDS: dict[str, dict[str, Any]] = {
                          "columns": ["id", "organization_id", "name", "host", "issued_by", "issuer_organization", "signature_algorithm", "valid_until", "certificate", "notes", "restricted", "archived", *_SOURCE]},
     "flexible_asset_types": {"table": "docs-flexible-asset-types", "type_key": "flexible-assets", "restricted": False,
                              "columns": ["id", "organization_id", "name", "icon", "active", "fields", "source_system", "source_id"]},
-    "flexible_assets": {"table": "docs-flexible-assets", "type_key": "flexible-assets", "restricted": True,
+    "flexible_assets": {"table": assets.ASSETS_TABLE, "type_key": "flexible-assets", "restricted": True,
                         "columns": ["id", "organization_id", "flexible_asset_type_id", "name", "traits", "is_enabled", "archived", "restricted", "source_system", "source_id", "source_updated_at"]},
     "attachments": {"table": "docs-attachments", "type_key": None, "restricted": True,
                     "columns": ["id", "organization_id", "parent_type", "parent_id", "file_kind", "file_name", "content_type", "size_bytes", "sha256", "restricted", "quarantined", "storage_location", "storage_path", "export_path", "included_in_export"]},
 }
-KIND_ORDER = tuple(KINDS)
+# Configurations remain an explicit legacy export alias, but normal exports
+# show the unified flexible-asset collection once.
+KIND_ORDER = tuple(kind for kind in KINDS if kind != "configurations")
 PASSWORD_SECRET_COLUMNS = ["password", "password_notes", "otp_secret"]
 _ATTACHMENT_PARENT_KINDS = {"documents": "documents", "configurations": "configurations", "locations": "locations", "flexible_assets": "flexible_assets"}
 PUBLIC_FIELDS = ("organization_ids", "organization_names", "kinds", "include_passwords", "status", "phase", "counts",
@@ -279,12 +281,14 @@ def normalize_kinds(values: Any, order: tuple[str, ...] = KIND_ORDER) -> list[st
     if isinstance(values, str):
         values = [values]
     wanted = {str(value).strip() for value in values or [] if str(value).strip()}
-    unknown = wanted - set(order)
+    if "flexible_assets" in wanted:
+        wanted.discard("configurations")
+    unknown = wanted - set(order) - {"configurations"}
     if unknown:
         raise UserError(f"Unknown export kinds: {', '.join(sorted(unknown))}")
     if not wanted:
         raise UserError("Choose at least one kind of record to export")
-    return [kind for kind in order if kind in wanted]
+    return [kind for kind in (*order, "configurations") if kind in wanted]
 
 
 async def _authorized_organizations(organization_ids: list[str]) -> dict[str, str]:
@@ -348,7 +352,7 @@ def _restriction_filter(kind: str, include_restricted: bool) -> dict[str, Any]:
 
 
 def _row_visible(kind: str, data: dict[str, Any], org: dict[str, Any], include_restricted: bool) -> bool:
-    if data.get("organization_id") != org["id"]:
+    if data.get("organization_id") != org["id"] or not assets.matches_kind(kind, data):
         return False
     if KINDS[kind]["restricted"] and not include_restricted and not docs_access.is_unrestricted(data):
         return False
@@ -360,15 +364,17 @@ def _row_visible(kind: str, data: dict[str, Any], org: dict[str, Any], include_r
         if parent_kind is None:
             return False
         if parent_kind == "flexible_assets":
-            # Per-type asset grants cannot be proven from attachment metadata alone.
-            return asset_type_ids is None
+            return asset_type_ids is None or data.get("flexible_asset_type_id") in asset_type_ids
         allowed = org.get("allowed_types")
         return docs_access.type_allowed(None if allowed is None else set(allowed), KINDS[parent_kind]["type_key"])
     return True
 
 
 def _record(kind: str, row_id: str, data: dict[str, Any]) -> dict[str, Any]:
-    return {"id": row_id, **{key: value for key, value in data.items() if key in KINDS[kind]["columns"] and key != "id"}}
+    values = data
+    if kind == "configurations":
+        values = {**(data.get("traits") if isinstance(data.get("traits"), dict) else {}), **data}
+    return {"id": row_id, **{key: value for key, value in values.items() if key in KINDS[kind]["columns"] and key != "id"}}
 
 
 def _attachment_record(row_id: str, data: dict[str, Any], org: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
@@ -395,7 +401,9 @@ async def export_page(export: dict[str, Any], state: dict[str, Any], org: dict[s
     include_restricted = bool(export.get("include_restricted"))
     include_passwords = bool(export.get("include_passwords"))
     # Asset types are shared rows with no organization; each organization's export carries the ones it may see.
-    where: dict[str, Any] = {} if kind == "flexible_asset_types" else {"organization_id": org["id"], **_restriction_filter(kind, include_restricted)}
+    where: dict[str, Any] = {} if kind == "flexible_asset_types" else {
+        "organization_id": org["id"], **assets.asset_where(kind), **_restriction_filter(kind, include_restricted),
+    }
     try:
         page = await tables.query(spec["table"], where=where or None, after_document_id=state.get("cursor") or "", limit=PAGE_SIZE, skip_count=True)
     except Exception:
@@ -410,8 +418,8 @@ async def export_page(export: dict[str, Any], state: dict[str, Any], org: dict[s
     for row in rows:
         row_id = str(row.id)
         data = _data(row)
-        if kind == "flexible_asset_types" and org.get("asset_type_ids") is not None:
-            if row_id not in allowed_type_ids:
+        if kind == "flexible_asset_types":
+            if org.get("asset_type_ids") is not None and row_id not in allowed_type_ids:
                 continue
         elif not _row_visible(kind, data, org, include_restricted):
             continue
@@ -558,7 +566,7 @@ async def runbook_meta(export: dict[str, Any], state: dict[str, Any], org: dict[
             meta[key] = _folder_paths(visible)
             if key == "folders" and org.get("folder_ids") is not None:
                 meta["document_folder_ids"] = _descendants(visible, list(org["folder_ids"]))
-    if "flexible_assets" in org["kinds"]:
+    if {"configurations", "flexible_assets"}.intersection(org["kinds"]):
         rows = await _all_rows("docs-flexible-asset-types", {})
         granted = org.get("asset_type_ids")
         chosen = org.get("asset_type_filter")
@@ -605,6 +613,7 @@ async def _resolve_images(ids: list[str], org: dict[str, Any], export: dict[str,
         visible = (
             row is not None and data.get("organization_id") == org["id"] and not data.get("quarantined")
             and (include_restricted or docs_access.is_unrestricted(data))
+            and (not data.get("parent_type") or _row_visible("attachments", data, org, include_restricted))
             and bool(data.get("storage_path")) and bool(data.get("storage_location")) and content_type is not None
         )
         if not visible:
@@ -634,7 +643,7 @@ async def _resolve_images(ids: list[str], org: dict[str, Any], export: dict[str,
 
 
 def _runbook_where(kind: str, org: dict[str, Any], include_restricted: bool) -> dict[str, Any]:
-    return {"organization_id": org["id"], **_restriction_filter(kind, include_restricted)}
+    return {"organization_id": org["id"], **assets.asset_where(kind), **_restriction_filter(kind, include_restricted)}
 
 
 def _runbook_row_included(kind: str, data: dict[str, Any], org: dict[str, Any], include_restricted: bool, meta: dict[str, Any]) -> bool:
@@ -679,7 +688,7 @@ async def runbook_page(export: dict[str, Any], state: dict[str, Any], org: dict[
         referenced: list[str] = []
         for key in _HTML_FIELDS:
             referenced += rb.attachment_ids(data.get(key))
-        if kind == "flexible_assets" and isinstance(data.get("traits"), dict):
+        if kind in {"configurations", "flexible_assets"} and isinstance(data.get("traits"), dict):
             for value in data["traits"].values():
                 referenced += rb.attachment_ids(value)
         if referenced:
@@ -710,12 +719,11 @@ def _runbook_entry(kind: str, row: Any, row_id: str, data: dict[str, Any], org: 
                 **{key: data.get(key) for key in METADATA_FIELDS},
                 "anchor": anchor, "updated": data.get("source_updated_at") or data.get("updated_at") or getattr(row, "updated_at", None),
                 "body": rb.rich_or_text(data.get("content"), images, id_prefix=f"{anchor}-")}
-    if kind == "flexible_assets":
+    if kind in {"configurations", "flexible_assets"}:
         asset_type = meta.get("asset_types", {}).get(str(data.get("flexible_asset_type_id") or ""), {})
-        return rb.build_record_entry(kind, row_id, data, org, group=asset_type.get("name", "Custom assets"),
+        return rb.build_record_entry(kind, row_id, data, org, group=asset_type.get("name", "Assets"),
                                      fields_builder=lambda: rb.asset_record_fields(data.get("traits"), asset_type.get("fields"), data.get("secret_fields"), images))
     builders = {
-        "configurations": lambda: rb.configuration_fields(data, images),
         "locations": lambda: rb.location_fields(data, images),
         "passwords": lambda: rb.password_fields(data, meta.get("password_folders", {}).get(rb.text(data.get("folder_id")), "")),
         "domains": lambda: rb.domain_fields(data, images),
@@ -850,6 +858,8 @@ async def docs_export_start(organization_ids: list[str], kinds: list[str] | None
     retention = normalize_retention_days(retention_days)
     org_ids = normalize_organization_ids(organization_ids)
     selected = normalize_kinds(kinds)
+    if {"configurations", "flexible_assets"} & set(selected):
+        await assets.require_ready()
     if include_passwords and "passwords" not in selected:
         raise UserError("Include the passwords kind to export password values")
     names = await _authorized_organizations(org_ids)
@@ -889,6 +899,8 @@ async def _advance(export_id: str, generation: str, fmt: str) -> dict[str, Any]:
     state = dict(export.get("state") or {})
     if not generation or state.get("generation") != generation or export.get("status") not in ACTIVE or export_format(export) != fmt:
         return {"id": export_id, "status": "superseded"}
+    if any({"configurations", "flexible_assets"} & set(org.get("kinds") or []) for org in export.get("plan") or []):
+        await assets.require_ready()
     noun = "runbook" if fmt == FORMAT_RUNBOOK else "export"
     execution_id = getattr(context, "execution_id", None)
     await _save(export_id, {"status": "running", **({"execution_id": str(execution_id)} if execution_id else {})})
@@ -1140,6 +1152,8 @@ async def docs_runbook_start(organization_ids: list[str], kinds: list[str] | Non
     retention = normalize_retention_days(retention_days)
     org_ids = normalize_organization_ids(organization_ids)
     selected = normalize_kinds(kinds, RUNBOOK_KIND_ORDER)
+    if {"configurations", "flexible_assets"} & set(selected):
+        await assets.require_ready()
     folders = normalize_filter_keys(folder_ids, org_ids)
     asset_types = normalize_filter_keys(asset_type_ids, org_ids)
     try:

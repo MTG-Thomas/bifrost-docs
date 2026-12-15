@@ -53,8 +53,8 @@ describe("shared custom asset count rule", () => {
     const groups = [{ id: "apps", typeIds: ["apps"] }, { id: "azure", typeIds: ["azure-a", "azure-b"] }];
     expect(assetTypeCountQuery(groups, "org-a")).toEqual({
       targets: [
-        { key: "apps", table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: ["apps"] } } },
-        { key: "azure", table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: ["azure-a", "azure-b"] } } },
+        { key: "apps", table: "docs-assets", where: { flexible_asset_type_id: { in: ["apps"] } } },
+        { key: "azure", table: "docs-assets", where: { flexible_asset_type_id: { in: ["azure-a", "azure-b"] } } },
       ],
       sharedWhere: { is_enabled: { ne: false }, organization_id: "org-a" },
     });

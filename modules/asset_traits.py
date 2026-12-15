@@ -169,7 +169,7 @@ async def compatible_traits(existing: dict, target_type: str) -> dict:
     return carried
 
 
-async def validate_asset(organization_id: str, existing: dict, changes: dict, *, restore: bool = False) -> dict:
+async def validate_asset(organization_id: str, existing: dict, changes: dict, *, restore: bool = False, validated_interfaces: bool = False) -> dict:
     """Validate an authored asset write and return changes with merged traits.
 
     ``existing`` is empty when creating a record.  Edits retain their type and
@@ -228,7 +228,11 @@ async def validate_asset(organization_id: str, existing: dict, changes: dict, *,
             raise UserError(f"{key} is not defined by this asset type")
         if field["kind"] not in _EDITABLE_TYPES:
             raise UserError(f"{field['name']} is not editable")
-        _validate_value(field, value)
+        # The old integration API has already validated interface objects.
+        # Revision values also originate in stored records, not editable input.
+        if not (field["kind"] == "textbox" and isinstance(value, list)
+                and (restore or (validated_interfaces and key == "interfaces"))):
+            _validate_value(field, value)
         merged[key] = value
 
     for field in fields.values():

@@ -67,12 +67,15 @@ name. A later payload can supply just changed values. An empty values object can
 move an existing record. Omitted values survive ordinary updates. Use null for
 nullable fields. An unchanged replay creates no timestamp, revision or audit write.
 
-A move retains the Docs record ID. Changing a configuration type updates
-`configuration_type_name`. Changing a custom asset type requires an active
+The legacy `configurations` payload maps to the Configurations asset type
+(`07c81ea7-d387-5ea2-a7e8-11e74fe59ad9`). New integrations can pass
+`flexible-assets`, `flexible_asset_type_id` and `traits` for every asset.
+The configuration subtype is stored in `traits.configuration_type_name`.
+
+A move retains the Docs record ID. Changing an asset type requires an active
 destination type and its required fields. Compatible editable traits carry over.
-When switching between configurations and custom assets, Docs creates the
-destination row with the same ID, name, enabled and restricted state, then removes
-the previous row. Supply destination-specific fields in the payload. Fields unique
+Configurations and custom assets share `docs-assets`. Switching kinds updates the
+existing row in place, retaining the ID, name, enabled and restricted state. Supply destination-specific fields in the payload. Fields unique
 to the old schema are retained in the previous snapshot within the history limit.
 Separate references and attachments are not automatically remapped.
 
@@ -87,7 +90,7 @@ Direct table writes and the IT Glue migration have separate behavior.
 
 The SDK has no cross-table transaction. A private row in `docs-record-writes`
 serializes changes to each record. A pending operation and marker on the target
-allow retries to finish conversions and missing history without duplicate events.
+allow retries to finish missing history without duplicate events.
 A conflicting marker requires review. After an abrupt worker termination, a
 platform administrator must confirm the execution has stopped before removing
 only its orphaned lock. Keep the pending operation and retry the request.

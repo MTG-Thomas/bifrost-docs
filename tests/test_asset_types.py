@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from functions import asset_types
+from modules import assets
 from modules.migration_core import shared_asset_type_id
 
 
@@ -231,7 +232,7 @@ def test_update_preserves_mapped_source_identity_and_retained_raw_fields(monkeyp
 def test_delete_requires_an_unreferenced_type_and_audits_the_removal(monkeypatch) -> None:
     store = _Tables({
         "docs-flexible-asset-types": {"native": {"source_system": "bifrost", "source_id": "native", "name": "Firewall", "fields": []}},
-        "docs-flexible-assets": {"asset-1": {"flexible_asset_type_id": "native"}},
+        assets.ASSETS_TABLE: {"asset-1": {"flexible_asset_type_id": "native", "asset_kind": "flexible-assets"}},
     })
     _install_tables(monkeypatch, store)
     monkeypatch.setattr(asset_types, "context", _provider_context())

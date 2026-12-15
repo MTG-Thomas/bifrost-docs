@@ -27,6 +27,23 @@ def _spec(name: str):
 
 
 @pytest.mark.asyncio
+async def test_migration_start_waits_for_the_asset_upgrade(monkeypatch) -> None:
+    """No run may be queued while physical asset rows are being consolidated."""
+    async def unavailable() -> None:
+        raise migration.UserError("A provider administrator must finish the Bifrost Docs asset upgrade first.")
+
+    async def integration_lookup(*args, **kwargs):
+        raise AssertionError("migration consulted integrations before the asset upgrade completed")
+
+    monkeypatch.setattr(migration, "_require_migration_operator", lambda: None)
+    monkeypatch.setattr(migration.assets, "require_ready", unavailable)
+    monkeypatch.setattr(migration.integrations, "get", integration_lookup)
+
+    with pytest.raises(migration.UserError, match="asset upgrade"):
+        await migration.docs_migration_start(["org-a"], mode="proof")
+
+
+@pytest.mark.asyncio
 async def test_customer_docs_admin_cannot_access_migration_tools(monkeypatch) -> None:
     """Role membership alone must never permit global mapping or run access."""
     monkeypatch.setattr(migration.context, "is_platform_admin", False, raising=False)
@@ -1848,8 +1865,8 @@ async def test_legacy_html_transfer_failure_quarantines_prior_attachment_but_cur
 @pytest.mark.parametrize(
     ("asset_type", "expected_type"),
     [
-        ("configuration", "configurations"),
-        ("configurations", "configurations"),
+        ("configuration", "flexible_assets"),
+        ("configurations", "flexible_assets"),
         ("location", "locations"),
         ("locations", "locations"),
         ("document", "documents"),
@@ -1886,7 +1903,8 @@ async def test_related_items_project_hyphenated_asset_type_to_canonical_destinat
     assert row_id == stable_id("org-a", "related_item", "related-1")
     assert data["target_type"] == expected_type
     assert data["target_source_id"] == "target-9"
-    assert data["target_destination_id"] == stable_id("org-a", expected_type, "target-9")
+    identity_type = "configurations" if asset_type in {"configuration", "configurations"} else expected_type
+    assert data["target_destination_id"] == stable_id("org-a", identity_type, "target-9")
 
 
 @pytest.mark.asyncio
@@ -2022,8 +2040,8 @@ async def test_related_items_link_a_unique_verified_foreign_source_map(monkeypat
         if table == migration.MAP_TABLE:
             assert row_id == source_map_id("org-parent", "configurations", "configuration-9")
             return None
-        assert (table, row_id) == ("docs-configurations", foreign_destination)
-        return SimpleNamespace(data={"organization_id": "org-target", "source_system": "itglue", "source_id": "configuration-9"})
+        assert (table, row_id) == ("docs-assets", foreign_destination)
+        return SimpleNamespace(data={"organization_id": "org-target", "source_system": "itglue", "source_id": "configuration-9", "flexible_asset_type_id": migration.assets.CONFIGURATION_TYPE_ID})
 
     async def query(table, *, where, limit):
         assert (table, where, limit) == (migration.MAP_TABLE, {"resource_type": "configurations", "source_id": "configuration-9"}, 2)
@@ -2145,7 +2163,7 @@ async def test_related_items_rejects_native_foreign_destination_collision(monkey
     async def get(table, row_id):
         if table == migration.MAP_TABLE:
             return None
-        assert (table, row_id) == ("docs-configurations", foreign_map.data["destination_id"])
+        assert (table, row_id) == ("docs-assets", foreign_map.data["destination_id"])
         return SimpleNamespace(data={"organization_id": "org-target", "source_system": "bifrost", "source_id": "configuration-9"})
 
     async def query(*_args, **_kwargs):
@@ -2178,8 +2196,8 @@ async def test_related_items_prefer_a_verified_same_organization_source_map(monk
         if table == migration.MAP_TABLE:
             assert row_id == same_map.id
             return same_map
-        assert (table, row_id) == ("docs-configurations", same_map.data["destination_id"])
-        return SimpleNamespace(data={"organization_id": "org-parent", "source_system": "itglue", "source_id": "configuration-9"})
+        assert (table, row_id) == ("docs-assets", same_map.data["destination_id"])
+        return SimpleNamespace(data={"organization_id": "org-parent", "source_system": "itglue", "source_id": "configuration-9", "flexible_asset_type_id": migration.assets.CONFIGURATION_TYPE_ID})
 
     async def query(*_args, **_kwargs):
         raise AssertionError("A valid same-organization map must take precedence")

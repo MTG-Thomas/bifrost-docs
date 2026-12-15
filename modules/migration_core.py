@@ -9,6 +9,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from modules.assets import ASSETS_TABLE
+
 NAMESPACE = uuid.UUID("bc379242-26d8-5fc6-9986-b659b8ab71f4")
 
 
@@ -323,9 +325,9 @@ RESOURCE_SPECS: tuple[ResourceSpec, ...] = (
     ResourceSpec("document_folders", "/organizations/{org}/relationships/document_folders", "docs-document-folders"),
     ResourceSpec("password_folders", "/organizations/{org}/relationships/password_folders", "docs-password-folders"),
     ResourceSpec("locations", "/organizations/{org}/relationships/locations", "docs-locations", "attachments,related_items"),
-    ResourceSpec("configurations", "/organizations/{org}/relationships/configurations", "docs-configurations", "configuration_interfaces,attachments,related_items"),
+    ResourceSpec("configurations", "/organizations/{org}/relationships/configurations", ASSETS_TABLE, "configuration_interfaces,attachments,related_items"),
     ResourceSpec("documents", "/organizations/{org}/relationships/documents", "docs-documents", "attachments,related_items"),
-    ResourceSpec("flexible_assets", "/organizations/{org}/relationships/flexible_assets", "docs-flexible-assets", "attachments,passwords,related_items"),
+    ResourceSpec("flexible_assets", "/organizations/{org}/relationships/flexible_assets", ASSETS_TABLE, "attachments,passwords,related_items"),
     ResourceSpec("passwords", "/organizations/{org}/relationships/passwords", "docs-passwords", "attachments,related_items"),
     ResourceSpec("domains", "/organizations/{org}/relationships/domains", "docs-domains"),
     ResourceSpec("ssl_certificates", "/organizations/{org}/relationships/ssl_certificates", "docs-ssl-certificates"),

@@ -66,7 +66,7 @@ def test_audit_and_document_state_are_written_only_by_guarded_workflows() -> Non
 
 def test_customer_reads_of_typed_records_require_an_asset_type_grant() -> None:
     tables = yaml.safe_load((ROOT / ".bifrost/tables.yaml").read_text())["tables"]
-    gated = {"docs-documents", "docs-document-folders", "docs-passwords", "docs-password-folders", "docs-configurations", "docs-locations", "docs-flexible-assets", "docs-attachments"}
+    gated = {"docs-documents", "docs-document-folders", "docs-passwords", "docs-password-folders", "docs-assets", "docs-locations", "docs-attachments"}
     for table in tables.values():
         if table["name"] not in gated:
             continue
@@ -76,3 +76,18 @@ def test_customer_reads_of_typed_records_require_an_asset_type_grant() -> None:
             assert "docs_allowed_types" in yaml.safe_dump(policy), (table["name"], policy["name"])
     claims = yaml.safe_load((ROOT / ".bifrost/claims.yaml").read_text())["claims"]
     assert any(claim["name"] == "docs_allowed_types" for claim in claims.values())
+
+
+def test_asset_upgrade_is_private_and_gates_browser_access() -> None:
+    tables = {t["name"]: t for t in yaml.safe_load((ROOT / ".bifrost/tables.yaml").read_text())["tables"].values()}
+    for name in ("docs-upgrades", "docs-configurations", "docs-flexible-assets"):
+        assert [p["name"] for p in tables[name]["policies"]] == ["platform_admin_bypass"]
+    policies = [p for p in tables["docs-assets"]["policies"] if p["name"] != "platform_admin_bypass"]
+    assert {action for policy in policies for action in policy["actions"]} == {"read", "delete"}
+    for policy in policies:
+        assert "docs_completed_upgrades" in yaml.safe_dump(policy)
+    workflows = {w["name"]: w for w in yaml.safe_load((ROOT / ".bifrost/workflows.yaml").read_text())["workflows"].values()}
+    assert workflows["docs_run_upgrade"]["role_names"] == ["Bifrost Docs Administrator"]
+    assert set(workflows["docs_upgrade_status"]["role_names"]) == {
+        "Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator",
+    }

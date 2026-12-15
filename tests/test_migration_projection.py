@@ -149,10 +149,11 @@ async def test_flexible_asset_processing_redacts_password_kinds_and_ambiguous_ri
     )
 
     assert result == "succeeded"
-    row = next(data for table, _, data in upserts if table == "docs-flexible-assets")
+    row = next(data for table, _, data in upserts if table == "docs-assets")
 
     # Assets point at the one shared row for their IT Glue type, not a per-organization copy.
     assert row["flexible_asset_type_id"] == shared_asset_type_id("type-9")
+    assert "asset_kind" not in row
     assert row["secret_fields"] == ["admin-password", "unmapped-rich-value"]
     assert row["secret_ciphertext"] is None
     assert row["traits"]["admin-password"] == "[REDACTED]"
@@ -162,6 +163,130 @@ async def test_flexible_asset_processing_redacts_password_kinds_and_ambiguous_ri
     assert row["secret_refs"] == {}
     assert "never-table-this" not in str(row)
     assert "also-never-table-this" not in str(row)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("resource_type", "source"),
+    [
+        (
+            "configurations",
+            {"id": "configuration-1", "attributes": {"name": "Edge firewall"}},
+        ),
+        (
+            "flexible_assets",
+            {
+                "id": "flexible-asset-1",
+                "attributes": {
+                    "name": "Router inventory",
+                    "flexible-asset-type-id": "router-type",
+                    "traits": {},
+                },
+            },
+        ),
+    ],
+)
+async def test_asset_migration_writes_the_shared_table_with_its_logical_kind(
+    monkeypatch, resource_type, source
+) -> None:
+    """Configurations and flexible assets share storage without sharing identity."""
+    upserts: list[tuple[str, str, dict]] = []
+
+    async def get(table, row_id):
+        if table == "docs-flexible-asset-types":
+            return SimpleNamespace(data={"fields": []})
+        return None
+
+    async def upsert(table, row_id, data):
+        upserts.append((table, row_id, data))
+
+    async def no_op(*args, **kwargs):
+        return None
+
+    async def hydrate(*args, **kwargs):
+        return source, [], []
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.tables, "update", no_op)
+    monkeypatch.setattr(migration, "_hydrate_resource", hydrate)
+    monkeypatch.setattr(migration, "_prune_owned_children", no_op)
+
+    result = await migration._process_resource(
+        object(), "run-1", "itglue-1", "org-a", _spec(resource_type), source, "bulk"
+    )
+
+    assert result == "succeeded"
+    row_id = stable_id("org-a", resource_type, source["id"])
+    row = next(data for table, written_id, data in upserts if (table, written_id) == ("docs-assets", row_id))
+    assert "asset_kind" not in row
+    if resource_type == "configurations":
+        assert row["flexible_asset_type_id"]
+
+
+def test_configuration_projection_is_a_seeded_flexible_asset_without_legacy_columns() -> None:
+    row = migration._domain_row(
+        _spec("configurations"),
+        {"id": "configuration-1", "attributes": {"name": "Edge firewall", "hostname": "edge-01"}},
+        "org-a",
+        stable_id("org-a", "configurations", "configuration-1"),
+    )
+
+    assert row["flexible_asset_type_id"] == migration.assets.CONFIGURATION_TYPE_ID
+    assert row["traits"]["hostname"] == "edge-01"
+    assert "asset_kind" not in row and "hostname" not in row
+
+
+@pytest.mark.asyncio
+async def test_configuration_import_reports_a_deleted_seeded_type(monkeypatch) -> None:
+    updates = []
+
+    async def get(*_args, **_kwargs):
+        return None
+
+    async def update(*args):
+        updates.append(args)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "update", update)
+    result = await migration._process_resource(
+        object(), "run-1", "itglue-1", "org-a", _spec("configurations"),
+        {"id": "configuration-1", "attributes": {"name": "Edge firewall"}}, "bulk",
+    )
+
+    assert result == "failed"
+    assert "seeded configuration asset type was deleted" in updates[-1][2]["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_asset_migration_rejects_an_existing_row_of_the_other_logical_kind(monkeypatch) -> None:
+    """A shared-table ID must never allow a configuration write to alter a custom asset."""
+    source = {"id": "configuration-1", "attributes": {"name": "Edge firewall"}}
+    destination_id = stable_id("org-a", "configurations", source["id"])
+    upserts: list[tuple[str, str, dict]] = []
+
+    async def get(table, row_id):
+        if (table, row_id) == ("docs-assets", destination_id):
+            return SimpleNamespace(data={
+                "organization_id": "org-a",
+                "source_system": "itglue",
+                "source_id": source["id"],
+                "asset_kind": "flexible-assets",
+            })
+        return None
+
+    async def upsert(table, row_id, data):
+        upserts.append((table, row_id, data))
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+
+    result = await migration._process_resource(
+        object(), "run-1", "itglue-1", "org-a", _spec("configurations"), source, "bulk"
+    )
+
+    assert result == "skipped"
+    assert not [entry for entry in upserts if entry[0] == "docs-assets"]
 
 
 def test_password_projection_keeps_only_metadata_and_source_link() -> None:
@@ -477,11 +602,13 @@ def test_domains_and_certificates_project_queryable_expiry_dates() -> None:
 
 def test_configuration_dates_become_columns() -> None:
     row = migration._domain_row(_spec("configurations"), {"id": "3", "attributes": {
-        "name": "Firewall", "warranty-expires-at": "2027-01-04", "purchased-at": "2024-01-04", "installed-at": "",
+        "name": "Firewall", "restricted": True, "warranty-expires-at": "2027-01-04", "purchased-at": "2024-01-04", "installed-at": "",
     }}, "org-a", "cfg-1")
-    assert row["warranty_expires_at"] == "2027-01-04"
-    assert row["purchased_at"] == "2024-01-04"
-    assert row["installed_at"] is None
+    assert row["restricted"] is True
+    assert "asset_kind" not in row
+    assert row["traits"]["warranty_expires_at"] == "2027-01-04"
+    assert row["traits"]["purchased_at"] == "2024-01-04"
+    assert row["traits"]["installed_at"] is None
 
 
 def test_flexible_asset_secret_refs_link_password_fields_to_embedded_password_ids() -> None:

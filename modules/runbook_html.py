@@ -411,7 +411,7 @@ def asset_record_fields(traits: Any, raw_fields: Any, secret_fields: Any = None,
 
 SECTION_LABELS = {
     "documents": "Documents", "configurations": "Configurations", "locations": "Locations",
-    "passwords": "Passwords", "domains": "Domains", "ssl_certificates": "SSL certificates", "flexible_assets": "Custom assets",
+    "passwords": "Passwords", "domains": "Domains", "ssl_certificates": "SSL certificates", "flexible_assets": "Assets",
 }
 
 CSS = """

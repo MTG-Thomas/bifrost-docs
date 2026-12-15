@@ -33,7 +33,7 @@ syncing until you cut over.
 - **Live domain and certificate checks.** A daily job, plus a "Check now" button, checks TLS,
   registration (RDAP), DNS snapshots and change history, and website reachability. Results
   feed a health board and an organization home-page tile.
-- **Custom assets.** Provider administrators define types once in Settings → Custom asset
+- **Assets.** Provider administrators define types once in Settings → Asset
   types. Start blank, use a Firewall or Network switch template, or import a
   [JSON definition](docs/ASSET_TYPE_TEMPLATES_SCOPE.md). Each organization keeps its own records and access grants.
 - **Record sync.** A provider workflow can [sync batches of up to 100 records](docs/RECORD_UPSERT_SCOPE.md)
@@ -112,6 +112,33 @@ After installing:
 3. Review the customer default in Settings → Customer access.
 
 To migrate from IT Glue, follow [docs/MIGRATING_FROM_ITGLUE.md](docs/MIGRATING_FROM_ITGLUE.md).
+
+## Upgrading to 0.4
+
+Fresh installs open directly for the first Docs user. Docs seeds an editable
+Configurations asset type and the Core and Custom Assets sidebar sections once.
+In **Settings → Navigation**, a provider administrator can drag a section by
+its handle to move all its items together. Drag any item within or between
+sections, or focus its handle and use the up and down arrow keys. Select
+**Save navigation** to apply the layout. Removing a section moves its items
+to Unsectioned and leaves records and access rules intact. Deleted sections and types stay deleted.
+
+For an existing installation, finish active IT Glue imports and record syncs
+before updating. Open Docs as a provider Docs Administrator or platform
+administrator and select **Upgrade now**. Other users see a waiting screen.
+Refresh to reconnect to the running workflow. It verifies each copy, updates
+links, history and grants, and retains the private source tables for recovery.
+If verification fails, resolve the conflict and use **Retry upgrade**.
+Matching rows are reused. A conflicting row is never overwritten.
+
+Configurations and other assets share `docs-assets`, with the type in
+`flexible_asset_type_id` and field values in `traits`. The seeded type ID is
+`07c81ea7-d387-5ea2-a7e8-11e74fe59ad9`. Existing integration payloads and
+record IDs remain valid. A grant for Configurations becomes a grant for that
+type ID. An old all-custom-assets grant without Configurations becomes an
+explicit list of existing custom types. Review those grants when adding new
+types. A new all-assets grant includes every type. Explicitly restricted
+configurations now require Docs Administrator access for reads and deletes.
 
 ## Develop
 

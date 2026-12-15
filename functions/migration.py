@@ -14,7 +14,7 @@ from urllib.parse import urljoin, urlparse
 
 from bifrost import UserError, context, files, integrations, organizations, tables, tool, workflow, workflows
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules.document_metadata import METADATA_FIELDS
 from modules.docs_secrets import encrypt_with, initialize_keyring, load_keyring
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes, resource_id, scrub_secrets
@@ -65,7 +65,6 @@ SECRET_COLUMNS = (
     "secret_nonce",
     "secret_ciphertext",
 )
-
 
 def _require_no_active_recovery(run: dict[str, Any]) -> None:
     if (run.get("recovery") or {}).get("status") in {"queued", "waiting", "running", "cancelling"}:
@@ -712,6 +711,7 @@ async def docs_migration_start(
 ) -> dict[str, Any]:
     """Create durable run state and dispatch the long-running migration worker."""
     _require_migration_operator()
+    await assets.require_ready()
     if mode not in {"proof", "bulk", "delta", "reconcile"}:
         raise UserError("mode must be proof, bulk, delta, or reconcile")
     selected = list(dict.fromkeys(resource_types or DEFAULT_RESOURCE_TYPES))
@@ -766,6 +766,7 @@ async def docs_migration_resume(
     force: bool = False,
 ) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     _require_no_active_recovery(run)
     if run.get("status") == "completed":
@@ -792,6 +793,7 @@ async def docs_migration_resume(
 )
 async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     _require_no_active_recovery(run)
     if run.get("status") in ACTIVE_STATUSES:
@@ -1731,6 +1733,7 @@ def _domain_row(
             asset_tag=attr(attrs, "asset_tag"), ip_address=attr(attrs, "primary_ip", "ip_address"),
             primary_ip=attr(attrs, "primary_ip", "ip_address"), mac_address=attr(attrs, "mac_address"),
             notes=attr(attrs, "notes"),
+            restricted=_source_restricted(attrs),
             serial_number=attr(attrs, "serial_number"), manufacturer_name=attr(attrs, "manufacturer_name"),
             model_name=attr(attrs, "model_name"), configuration_type_name=attr(attrs, "configuration_type_name"),
             configuration_status_name=attr(attrs, "configuration_status_name"), interfaces=scrub_secrets(interfaces),
@@ -1821,7 +1824,7 @@ def _domain_row(
         )
     else:
         base["destination_id"] = destination_id
-    return base
+    return assets.asset_fields(spec.name.replace("_", "-"), base)
 
 
 def _attachment_storage_path(
@@ -1925,6 +1928,7 @@ async def _transfer_file(
     *,
     file_kind: str,
     restricted: bool = False,
+    flexible_asset_type_id: str | None = None,
 ) -> None:
     item_id = resource_id(item)
     if item.get("_source_missing") is True:
@@ -1948,9 +1952,9 @@ async def _transfer_file(
     ) if restricted else (
         "docs-content" if file_kind == "document_image" else "docs-attachments"
     )
-    path = _attachment_storage_path(
-        target_org_id, parent_type, parent_destination_id, destination_id, file_name, item
-    )
+    storage_parent_type = (assets.file_segment(str(flexible_asset_type_id or ""))
+                           if parent_type == "flexible_assets" else parent_type)
+    path = _attachment_storage_path(target_org_id, storage_parent_type, parent_destination_id, destination_id, file_name, item)
     prior = await tables.get(ATTACHMENTS_TABLE, destination_id)
     prior_data = _data(prior)
     source_updated_at = attr(attrs, "updated_at")
@@ -2020,6 +2024,7 @@ async def _transfer_file(
             "source_id": item_id,
             "parent_type": parent_type,
             "parent_id": parent_destination_id,
+            **({"flexible_asset_type_id": flexible_asset_type_id} if parent_type == "flexible_assets" else {}),
             "file_kind": file_kind,
             "restricted": restricted,
             "file_name": file_name,
@@ -2116,7 +2121,9 @@ async def _verified_related_target_destination(
     if len(mapped_source_org_ids) != 1 or mapped_source_org_ids[0] != source_org_id:
         return None
     destination = await tables.get(target_spec.table, destination_id)
-    if not _is_source_owned_destination(_data(destination), target_org_id, target_source_id):
+    if not _is_source_owned_destination(
+        _data(destination), target_org_id, target_source_id, spec=target_spec
+    ):
         return None
     return destination_id
 
@@ -2193,9 +2200,9 @@ async def _store_related_items(
                 "organization_id": target_org_id,
                 "source_system": "itglue",
                 "source_id": item_id,
-                "source_type": source_type,
+                "source_type": "flexible_assets" if source_type == "configurations" else source_type,
                 "source_destination_id": source_destination_id,
-                "target_type": stored_target_type,
+                "target_type": "flexible_assets" if stored_target_type == "configurations" else stored_target_type,
                 "target_source_id": target_source_id,
                 "target_destination_id": await _resolve_related_target_destination(
                     target_org_id,
@@ -2281,34 +2288,35 @@ async def _sync_resource_children(
     # redaction contract, so never transfer them or remove historical copies
     # as a side effect of this metadata-only reconciliation.
     attachments = [] if spec.name == "passwords" else _included_of_type(included, "attachments")
+    parent_type = "flexible_assets" if spec.name in {"configurations", "flexible_assets"} else spec.name
+    type_id = None
+    if parent_type == "flexible_assets":
+        parent = await tables.get(assets.ASSETS_TABLE, destination_id)
+        type_id = str(_data(parent).get("flexible_asset_type_id") or "")
     failures: list[tuple[str, ITGlueError]] = []
     for attachment in attachments:
         try:
-            await _transfer_file(
-                client, target_org_id, spec.name, destination_id, attachment,
-                file_kind="attachment", restricted=restricted,
-            )
+            await _transfer_file(client, target_org_id, parent_type, destination_id, attachment,
+                                 file_kind="attachment", restricted=restricted, flexible_asset_type_id=type_id)
         except ITGlueError as exc:
             failures.append((resource_id(attachment), exc))
     for image in images:
         try:
-            await _transfer_file(
-                client, target_org_id, spec.name, destination_id, image,
-                file_kind="document_image", restricted=restricted,
-            )
+            await _transfer_file(client, target_org_id, parent_type, destination_id, image,
+                                 file_kind="document_image", restricted=restricted, flexible_asset_type_id=type_id)
         except ITGlueError as exc:
             failures.append((resource_id(image), exc))
     related_items = _included_of_type(included, "related_items")
     await _store_related_items(
         target_org_id,
-        spec.name,
+        parent_type,
         destination_id,
         related_items,
         source_org_id,
     )
     if spec.name != "passwords":
         await _prune_owned_children(
-            target_org_id, spec.name, destination_id, ATTACHMENTS_TABLE,
+            target_org_id, parent_type, destination_id, ATTACHMENTS_TABLE,
             {resource_id(item) for item in [*attachments, *images]},
         )
     await _prune_owned_children(
@@ -2397,7 +2405,11 @@ async def _process_resource(
     source_fingerprint = canonical_source_fingerprint(fingerprint_source)
     destination_data = _data(destination)
     if destination is not None and not _is_source_owned_destination(
-        destination_data, target_org_id, source_id, shared=spec.name == "flexible_asset_types"
+        destination_data,
+        target_org_id,
+        source_id,
+        shared=spec.name == "flexible_asset_types",
+        spec=spec,
     ):
         await _record_skipped_item(
             run_id,
@@ -2526,6 +2538,12 @@ async def _process_resource(
         },
     )
     try:
+        if spec.name == "configurations":
+            configuration_type = await tables.get("docs-flexible-asset-types", assets.CONFIGURATION_TYPE_ID)
+            if configuration_type is None:
+                raise UserError(
+                    "The seeded configuration asset type was deleted. Restore or recreate it before importing configurations."
+                )
         if child_only_sync:
             assert prehydrated is not None
             hydrated, included, images = prehydrated
@@ -2681,13 +2699,19 @@ async def _flexible_asset_fields(
 
 
 def _is_source_owned_destination(
-    data: Mapping[str, Any], target_org_id: str, source_id: str, *, shared: bool = False
+    data: Mapping[str, Any],
+    target_org_id: str,
+    source_id: str,
+    *,
+    shared: bool = False,
+    spec: ResourceSpec | None = None,
 ) -> bool:
     # Shared asset types belong to no organization: every organization's run owns them.
     return (
         data.get("source_system") == "itglue"
         and (shared or str(data.get("organization_id") or "") == target_org_id)
         and str(data.get("source_id") or "") == source_id
+        and (spec is None or assets.matches_kind(spec.name.replace("_", "-"), data))
     )
 
 
@@ -2905,10 +2929,8 @@ async def _delete_owned_resource(
 ) -> None:
     row = await tables.get(spec.table, destination_id)
     data = _data(row)
-    if row is not None and (
-        data.get("source_system") != "itglue"
-        or str(data.get("organization_id")) != target_org_id
-        or str(data.get("source_id")) != source_id
+    if row is not None and not _is_source_owned_destination(
+        data, target_org_id, source_id, spec=spec
     ):
         raise UserError("Refusing to delete a destination record not owned by this IT Glue source")
     while True:
@@ -3024,6 +3046,7 @@ async def _item_counts(run_id: str) -> dict[str, int]:
 async def docs_migration_run(run_id: str) -> dict[str, Any]:
     """Execute or resume a migration. Correctness comes from persisted checkpoints."""
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     if run.get("status") == "completed":
         return {"run_id": run_id, "status": "completed", "already_complete": True}

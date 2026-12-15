@@ -7,7 +7,7 @@ import { useRecentRecords } from "@/components/layout/recentRecords";
 import { openCatalogSearch, RECORD_ICONS } from "./OrgHomePage";
 import "./HomePages.css";
 
-const ROUTES: Record<string, string> = { documents: "documents", passwords: "passwords", configurations: "configurations", locations: "locations", domains: "domains", "ssl-certificates": "ssl-certificates", "flexible-assets": "flexible-assets" };
+const ROUTES: Record<string, string> = { documents: "documents", passwords: "passwords", locations: "locations", domains: "domains", "ssl-certificates": "ssl-certificates", "flexible-assets": "flexible-assets" };
 
 export function DashboardPage() {
   const { organizations, mode, loading } = useDocsOrganizations();
@@ -20,7 +20,7 @@ export function DashboardPage() {
   const firstName = context?.user?.name?.split(" ")[0];
   return <div className="docs-page home-page">
     <header className="home-hero">
-      <div><p className="home-hero__kicker">Bifrost Docs</p><h1>{firstName ? `Welcome back, ${firstName}` : "Welcome back"}</h1><p>Open an organization to browse its documents, passwords, and configurations.</p></div>
+      <div><p className="home-hero__kicker">Bifrost Docs</p><h1>{firstName ? `Welcome back, ${firstName}` : "Welcome back"}</h1><p>Open an organization to browse its documents, passwords, and assets.</p></div>
       <button type="button" className="home-search" onClick={openCatalogSearch}><Search size={16} aria-hidden="true" /><span>Search all documentation…</span><kbd>⌘K</kbd></button>
     </header>
     {recentItems.length > 0 && <section aria-labelledby="dashboard-recent"><h2 id="dashboard-recent" className="home-section-title"><History size={15} aria-hidden="true" />Jump back in</h2>

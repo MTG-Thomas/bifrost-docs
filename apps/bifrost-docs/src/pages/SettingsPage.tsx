@@ -1,24 +1,28 @@
+import { AssetIcon } from "@/components/AssetIcon";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Download, ExternalLink, FileUp, Layers, Library, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Download, ExternalLink, FileUp, Library, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useBifrostContext } from "bifrost";
 import { tables, useWorkflowMutation } from "@/lib/data";
+import { NavigationOrder } from "@/components/NavigationOrder";
 import { AssetTypeEditor, assetTypeDefaults, normalizeAssetTypeFields, safeAssetTypeFields, type AssetTypeValues } from "@/components/AssetTypeEditor";
 import { ASSET_TYPE_TEMPLATE_MAX_BYTES, assetTypeValuesFromTemplate, bundledAssetTypeTemplates, exportAssetTypeTemplate, parseAssetTypeTemplate } from "@/components/AssetTypeTemplates";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfSelect } from "@/components/bifrost/BfSelect";
 import { BfSwitch } from "@/components/bifrost/BfSelection";
+import { BfTextField } from "@/components/bifrost/BfField";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ConfigurationTaxonomyAdmin } from "@/components/ConfigurationTaxonomy";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { cn } from "@/lib/ds-utils";
 import { useTableInvalidation } from "@/lib/table-realtime";
+import { queryAllPages } from "@/lib/table-query";
 import { AccessSettings, ItGlueSettings } from "@/components/AccessSettings";
 import { StaffAccessSettings } from "@/components/StaffAccessSettings";
+import { NAVIGATION_UPDATED_EVENT, NAVIGATION_WORKFLOW, SAVE_NAVIGATION_WORKFLOW, normalizeNavigation, reconcileNavigation, type DocsNavigation } from "@/lib/navigation";
 
 type Row = Record<string, unknown> & { id: string };
-const SECTIONS = [{ path: "/settings/access", label: "Customer access" }, { path: "/settings/staff", label: "Staff access" }, { path: "/settings/itglue", label: "IT Glue" }, { path: "/settings/configuration-types", label: "Configuration types" }, { path: "/settings/configuration-statuses", label: "Configuration statuses" }, { path: "/settings/custom-asset-types", label: "Custom asset types" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
+const SECTIONS = [{ path: "/settings/access", label: "Customer access" }, { path: "/settings/staff", label: "Staff access" }, { path: "/settings/itglue", label: "IT Glue" }, { path: "/settings/custom-asset-types", label: "Asset types" }, { path: "/settings/navigation", label: "Navigation" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
 const aliases: Record<string, string> = { "/settings/ai": "/settings/knowledge", "/settings/exports": "/settings/backup" };
 export const normalizeSettingsPath = (path: string) => aliases[path] ?? path;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -26,11 +30,6 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 function OrganizationPicker({ label = "Bifrost organization" }: { label?: string }) {
   const { organizations, organizationId, setOrganizationId, loading } = useDocsOrganizations();
   return <BfSelect label={label} value={organizationId} onValueChange={setOrganizationId} options={[{ value: "", label: loading ? "Loading organizations…" : "Choose an organization" }, ...organizations.map((organization) => ({ value: organization.id, label: organization.name }))]} disabled={loading} />;
-}
-
-function TaxonomySection({ kind }: { kind: "type" | "status" }) {
-  const { organizationId } = useDocsOrganizations();
-  return <div className="grid gap-4"><OrganizationPicker />{organizationId ? <ConfigurationTaxonomyAdmin organizationId={organizationId} kind={kind} hideHeader /> : <BfAlert tone="info" title="Choose a Bifrost organization">Select an organization whose taxonomy you want to manage.</BfAlert>}</div>;
 }
 
 function assetTypeRow(document: { id: string; data?: Record<string, unknown> }): Row {
@@ -106,7 +105,7 @@ function CustomAssetTypesSection() {
     </Card>;
   }
   const initial = isAssetTypeDraft(editing) ? editing.initial : editing ? assetTypeDefaults({ name: typeof editing.name === "string" ? editing.name : "", icon: typeof editing.icon === "string" ? editing.icon : "", active: editing.active !== false, fields: normalizeAssetTypeFields(editing.fields) }) : undefined;
-  return <div className="grid gap-4">{editing ? <Card><CardHeader><CardTitle>{isAssetTypeDraft(editing) ? "New custom asset type" : `Edit ${String(editing.name ?? "custom asset type")}`}</CardTitle></CardHeader><CardContent className="grid gap-4">{isAssetTypeDraft(editing) && <BfAlert tone="info" title="Shared definition">{editing.notice ?? "Saving creates a new shared definition for every organization. It does not change existing assets or template files."}</BfAlert>}<AssetTypeEditor initial={initial} saving={saving || manageAssetType.loading} sourceMapped={!isAssetTypeDraft(editing) && editing.source_system === "itglue"} onSave={save} onCancel={() => { setEditing(null); void load(); }} /></CardContent></Card> : <><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Custom asset types</h2><p className="text-sm text-muted-foreground">Types are shared across all organizations. Each organization keeps its own asset records.</p></div><div className="flex flex-wrap gap-2"><BfButton icon={<Plus size={15} />} onClick={() => openDraft()}>New asset type</BfButton><BfButton variant="secondary" icon={<Library size={15} />} onClick={() => setTemplatePicker((open) => !open)}>From template</BfButton><BfButton variant="secondary" icon={<FileUp size={15} />} onClick={() => importInputRef.current?.click()}>Import JSON</BfButton><input ref={importInputRef} className="sr-only" type="file" accept="application/json,.json" aria-label="Import asset type JSON" onChange={(event) => void importTemplate(event)} /></div></div>{templatePicker && <Card><CardHeader><CardTitle>Starter templates</CardTitle></CardHeader><CardContent className="grid gap-3">{bundledAssetTypeTemplates.map((template) => <div className="rounded border border-[var(--bf-line)] p-3" key={template.name}><div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{template.name}</strong><p className="text-sm text-muted-foreground">{template.fields.map((field) => `${field.name}${field.required ? " (required)" : ""}${field.options ? `: ${field.options.join(", ")}` : ""}`).join(" · ")}</p></div><BfButton variant="secondary" onClick={() => openDraft(assetTypeValuesFromTemplate(template))}>Use {template.name} template</BfButton></div></div>)}</CardContent></Card>}{error && <BfAlert tone="danger" title="Asset type action failed">{error}<div className="mt-2"><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void load()}>Retry</BfButton></div></BfAlert>}{loading ? <p className="text-sm text-muted-foreground">Loading asset types…</p> : types.length === 0 ? <BfAlert tone="info" title="No custom asset types">Create a native type, use a starter template, import JSON, or run the IT Glue migration.</BfAlert> : <div className="grid gap-2">{types.map((type) => { const exportBlocked = type.source_system === "itglue" || normalizeAssetTypeFields(type.fields).some((field) => field.readOnly); return <Card key={type.id}><CardContent className="flex flex-wrap items-center gap-3 py-3"><Layers size={18} aria-hidden="true" /><div className="min-w-40 flex-1"><strong>{String(type.name ?? type.id)}</strong><p className="text-xs text-muted-foreground">{Array.isArray(type.fields) ? type.fields.length : 0} fields{type.source_system === "itglue" ? " · mapped from IT Glue" : ""}{exportBlocked ? " · portable export unavailable for source-only fields" : ""}</p></div><BfSwitch checked={type.active !== false} label={type.active === false ? "Inactive" : "Active"} ariaLabel={`Set ${String(type.name ?? "asset type")} active`} onChange={(active) => void setActive(type, active)} /><BfButton variant="secondary" onClick={() => setEditing(type)}>Edit</BfButton>{!exportBlocked && <BfButton variant="secondary" icon={<Download size={15} />} onClick={() => exportType(type)}>Export JSON</BfButton>}<BfButton variant="danger" icon={<Trash2 size={15} />} onClick={() => void remove(type)}>Delete</BfButton></CardContent></Card>; })}</div>}</>}</div>;
+  return <div className="grid gap-4">{editing ? <Card><CardHeader><CardTitle>{isAssetTypeDraft(editing) ? "New asset type" : `Edit ${String(editing.name ?? "asset type")}`}</CardTitle></CardHeader><CardContent className="grid gap-4">{isAssetTypeDraft(editing) && <BfAlert tone="info" title="Shared definition">{editing.notice ?? "Saving creates a new shared definition for every organization. It does not change existing assets or template files."}</BfAlert>}<AssetTypeEditor initial={initial} saving={saving || manageAssetType.loading} sourceMapped={!isAssetTypeDraft(editing) && editing.source_system === "itglue"} onSave={save} onCancel={() => { setEditing(null); void load(); }} /></CardContent></Card> : <><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Asset types</h2><p className="text-sm text-muted-foreground">Types are shared across all organizations. Each organization keeps its own asset records.</p></div><div className="flex flex-wrap gap-2"><BfButton icon={<Plus size={15} />} onClick={() => openDraft()}>New asset type</BfButton><BfButton variant="secondary" icon={<Library size={15} />} onClick={() => setTemplatePicker((open) => !open)}>From template</BfButton><BfButton variant="secondary" icon={<FileUp size={15} />} onClick={() => importInputRef.current?.click()}>Import JSON</BfButton><input ref={importInputRef} className="sr-only" type="file" accept="application/json,.json" aria-label="Import asset type JSON" onChange={(event) => void importTemplate(event)} /></div></div>{templatePicker && <Card><CardHeader><CardTitle>Starter templates</CardTitle></CardHeader><CardContent className="grid gap-3">{bundledAssetTypeTemplates.map((template) => <div className="rounded border border-[var(--bf-line)] p-3" key={template.name}><div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{template.name}</strong><p className="text-sm text-muted-foreground">{template.fields.map((field) => `${field.name}${field.required ? " (required)" : ""}${field.options ? `: ${field.options.join(", ")}` : ""}`).join(" · ")}</p></div><BfButton variant="secondary" onClick={() => openDraft(assetTypeValuesFromTemplate(template))}>Use {template.name} template</BfButton></div></div>)}</CardContent></Card>}{error && <BfAlert tone="danger" title="Asset type action failed">{error}<div className="mt-2"><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void load()}>Retry</BfButton></div></BfAlert>}{loading ? <p className="text-sm text-muted-foreground">Loading asset types…</p> : types.length === 0 ? <BfAlert tone="info" title="No asset types">Create a native type, use a starter template, import JSON, or run the IT Glue migration.</BfAlert> : <div className="grid gap-2">{types.map((type) => { const exportBlocked = type.source_system === "itglue" || normalizeAssetTypeFields(type.fields).some((field) => field.readOnly); return <Card key={type.id}><CardContent className="flex flex-wrap items-center gap-3 py-3"><AssetIcon name={type.icon} size={18} aria-hidden="true" /><div className="min-w-40 flex-1"><strong>{String(type.name ?? type.id)}</strong><p className="text-xs text-muted-foreground">{Array.isArray(type.fields) ? type.fields.length : 0} fields{type.source_system === "itglue" ? " · mapped from IT Glue" : ""}{exportBlocked ? " · portable export unavailable for source-only fields" : ""}</p></div><BfSwitch checked={type.active !== false} label={type.active === false ? "Inactive" : "Active"} ariaLabel={`Set ${String(type.name ?? "asset type")} active`} onChange={(active) => void setActive(type, active)} /><BfButton variant="secondary" onClick={() => setEditing(type)}>Edit</BfButton>{!exportBlocked && <BfButton variant="secondary" icon={<Download size={15} />} onClick={() => exportType(type)}>Export JSON</BfButton>}<BfButton variant="danger" icon={<Trash2 size={15} />} onClick={() => void remove(type)}>Delete</BfButton></CardContent></Card>; })}</div>}</>}</div>;
 }
 
 function KnowledgeSection() {
@@ -137,6 +136,71 @@ function BackupSection({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
     </CardContent>
   </Card>;
 }
+
+const navigationLabels: Record<string, string> = { passwords: "Passwords", locations: "Locations", documents: "Documents", domains: "Domains", "ssl-certificates": "SSL certificates" };
+
+function NavigationSettingsSection() {
+  const readNavigation = useWorkflowMutation<DocsNavigation>(NAVIGATION_WORKFLOW);
+  const saveNavigation = useWorkflowMutation<DocsNavigation>(SAVE_NAVIGATION_WORKFLOW);
+  const [navigation, setNavigation] = useState<DocsNavigation | null>(null);
+  const [assetLabels, setAssetLabels] = useState<Record<string, { name: string; icon: unknown }>>({});
+  const [newSection, setNewSection] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try {
+      const [layout, assetTypes] = await Promise.all([readNavigation.mutate(), queryAllPages(tables.query, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" })]);
+      const labels = Object.fromEntries((assetTypes ?? []).flatMap((row) => {
+        const name = typeof row.data?.name === "string" ? row.data.name.trim() : "";
+        return name ? [[`asset:${row.id}`, { name, icon: row.data?.icon }]] : [];
+      }));
+      setAssetLabels(labels);
+      setNavigation(reconcileNavigation(normalizeNavigation(layout), [...Object.keys(navigationLabels), ...Object.keys(labels)]));
+    } catch (failure) { setError(errorText(failure)); }
+    finally { setLoading(false); }
+    // The workflow hooks provide stable mutate functions; retry explicitly instead of refetching on render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const canEdit = navigation?.can_edit === true;
+  const update = (next: DocsNavigation) => { if (canEdit) setNavigation(next); };
+  const itemName = (item: string) => assetLabels[item]?.name ?? navigationLabels[item] ?? item.replace(/^asset:/, "Asset ");
+  const addSection = () => {
+    const name = newSection.trim(); if (!navigation || !name) return;
+    const id = typeof crypto?.randomUUID === "function" ? crypto.randomUUID() : `section-${Date.now()}`;
+    update({ ...navigation, sections: [...navigation.sections, { id, name, items: [] }] }); setNewSection("");
+  };
+  const save = async () => {
+    if (!navigation) return;
+    setError("");
+    try {
+      const saved = normalizeNavigation(await saveNavigation.mutate({ sections: navigation.sections, unsectioned: navigation.unsectioned }));
+      setNavigation(saved);
+      window.dispatchEvent(new CustomEvent(NAVIGATION_UPDATED_EVENT, { detail: saved }));
+    }
+    catch (failure) { setError(errorText(failure)); }
+  };
+  if (loading) return <p className="text-sm text-muted-foreground">Loading navigation…</p>;
+  if (!navigation) return <BfAlert tone="danger" title="Navigation is unavailable">{error || "Try again to load navigation settings."}<div className="mt-2"><BfButton variant="secondary" onClick={() => void load()}>Retry</BfButton></div></BfAlert>;
+  return <div className="grid gap-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 className="text-xl font-semibold">Navigation sections</h2>
+        <p className="text-sm text-muted-foreground">Drag sections and items to reorder them. Select a section name to rename it.</p>
+      </div>
+      {canEdit && <BfButton onClick={() => void save()} disabled={saveNavigation.loading}>{saveNavigation.loading ? "Saving…" : "Save navigation"}</BfButton>}
+    </div>
+    {!canEdit && <BfAlert tone="warning" title="Provider administration required">Only a provider administrator can change the shared navigation layout.</BfAlert>}
+    {error && <BfAlert tone="danger" title="Navigation could not be saved">{error}</BfAlert>}
+    <NavigationOrder layout={navigation} onChange={update} itemName={itemName} itemIcon={key => assetLabels[key]?.icon} />
+    {canEdit && <div className="flex flex-wrap items-end gap-2">
+      <div className="min-w-52 flex-1"><BfTextField label="New section name" value={newSection} onChange={(event) => setNewSection(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addSection(); } }} /></div>
+      <BfButton variant="secondary" onClick={addSection} disabled={!newSection.trim()}>Add section</BfButton>
+    </div>}
+  </div>;
+
+}
 function UnknownSettingsSection() { return <BfAlert tone="warning" title="Unknown settings section">Choose one of the settings sections in the navigation.</BfAlert>; }
 
 function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
@@ -144,7 +208,7 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
   const navigate = useNavigate();
   const selectedSection = SECTIONS.find((section) => section.path === normalizeSettingsPath(pathname))?.path ?? "";
   return <div className="docs-page">
-    <section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Access, IT Glue, taxonomy, knowledge, and recovery for Bifrost Docs.</p></div></section>
+    <section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Access, IT Glue, asset types, navigation, knowledge, and recovery for Bifrost Docs.</p></div></section>
     <div className="settings-layout">
       <nav aria-label="Settings sections" className="settings-nav">
         <div className="settings-nav__compact">
@@ -157,9 +221,10 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
         <Route path="access" element={<AccessSettings />} />
         <Route path="staff" element={<StaffAccessSettings />} />
         <Route path="itglue" element={<ItGlueSettings />} />
-        <Route path="configuration-types" element={<TaxonomySection kind="type" />} />
-        <Route path="configuration-statuses" element={<TaxonomySection kind="status" />} />
+        <Route path="configuration-types" element={<Navigate to="/settings/custom-asset-types" replace />} />
+        <Route path="configuration-statuses" element={<Navigate to="/settings/custom-asset-types" replace />} />
         <Route path="custom-asset-types" element={<CustomAssetTypesSection />} />
+        <Route path="navigation" element={<NavigationSettingsSection />} />
         <Route path="knowledge" element={<KnowledgeSection />} />
         <Route path="backup" element={<BackupSection isPlatformAdmin={isPlatformAdmin} />} />
         <Route path="ai" element={<Navigate to="../knowledge" replace />} />
@@ -169,4 +234,4 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
     </div>
   </div>;
 }
-export function SettingsRoutes({ isAdmin, isPlatformAdmin = false }: { isAdmin: boolean; isPlatformAdmin?: boolean }) { return isAdmin ? <SettingsLayout isPlatformAdmin={isPlatformAdmin} /> : <div className="route-state"><BfAlert tone="warning" title="Settings require administration access">A Bifrost Docs Administrator can manage taxonomy, knowledge, and recovery.</BfAlert></div>; }
+export function SettingsRoutes({ isAdmin, isPlatformAdmin = false }: { isAdmin: boolean; isPlatformAdmin?: boolean }) { return isAdmin ? <SettingsLayout isPlatformAdmin={isPlatformAdmin} /> : <div className="route-state"><BfAlert tone="warning" title="Settings require administration access">A Bifrost Docs Administrator can manage access, asset types, knowledge, and recovery.</BfAlert></div>; }

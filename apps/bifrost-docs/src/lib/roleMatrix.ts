@@ -43,11 +43,11 @@ export const ROLE_ROWS: RoleRow[] = [
   { group: "Exports", action: "See other people's runbooks", cells: ADMINS },
   { group: "Exports", action: "Export data, including password values", cells: ADMINS },
   { group: "Administration", action: "Read the audit trail", cells: ADMINS },
-  { group: "Administration", action: "Manage custom asset types", cells: PROVIDER_ADMIN },
+  { group: "Administration", action: "Manage asset types", cells: PROVIDER_ADMIN },
   { group: "Administration", action: "Run site checks for every record", cells: [false, false, "Own organization", false, false, true] },
   { group: "Administration", action: "Grant customer record-type access", cells: PROVIDER_ADMIN },
   { group: "Administration", action: "Limit staff to record types or organizations", cells: PROVIDER_ADMIN },
-  { group: "Administration", action: "Change settings and configuration types", cells: PROVIDER_ADMIN },
+  { group: "Administration", action: "Change settings and navigation", cells: PROVIDER_ADMIN },
   { group: "Administration", action: "Publish dashboard tiles", cells: PROVIDER_ADMIN },
   { group: "Administration", action: "Run the IT Glue migration and OTP-seed import", cells: PROVIDER_ADMIN },
 ];
@@ -81,7 +81,7 @@ export const ROLE_NOTES = [
   "Customer users act only in their own organization and only on the record types granted to them in Settings → Customer access. Passwords need the Passwords grant.",
   "Provider users work across every organization and record type, unless an Administrator limits them in Settings → Staff access. Administrators are never limited.",
   "Restricted records, and their files, are visible only to Administrators; the same goes for editing or publishing them.",
-  "Customer Administrators see only Exports, Runbooks and their organization's audit trail on the Administration page. Settings, access, taxonomy, custom asset types and migration are provider-only.",
+  "Customer Administrators see only Exports, Runbooks and their organization's audit trail on the Administration page. Settings, access, navigation, asset types and migration are provider-only.",
   "Platform administrators can do everything.",
   "Reveals, edits, restores, password changes, exports and access changes are recorded in the audit trail. Password history never shows old values.",
 ];

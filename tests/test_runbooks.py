@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from functions import exports
-from modules import docs_access, docs_secrets
+from modules import assets, docs_access, docs_secrets
 from modules import runbook_html as rb
 
 from test_exports import KEYRING, FakeDirectory, FakeFiles, FakeTables, FakeWorkflows, _caller, _zip
@@ -36,22 +36,26 @@ def _seed():
             "f-x": {"organization_id": "org-a", "name": "Hidden folder", "restricted": True},
         },
         "docs-password-folders": {"pf-1": {"organization_id": "org-a", "name": "Infrastructure", "restricted": False}},
-        "docs-configurations": {
-            "cfg-1": {"organization_id": "org-a", "name": "FW01", "hostname": "fw01", "primary_ip": "10.0.0.1", "warranty_expires_at": "2027-03-01"},
-            "cfg-2": {"organization_id": "org-a", "name": "Retired", "is_enabled": False},
+        assets.ASSETS_TABLE: {
+            "cfg-1": {"organization_id": "org-a", "name": "FW01", "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID, "traits": {"hostname": "fw01", "primary_ip": "10.0.0.1", "warranty_expires_at": "2027-03-01"}},
+            "cfg-2": {"organization_id": "org-a", "name": "Retired", "is_enabled": False, "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID, "traits": {}},
+            "fa-1": {"organization_id": "org-a", "flexible_asset_type_id": "type-1", "name": "Veeam", "restricted": False,
+                     "traits": {"vendor": "Veeam", "nightly": True, "secret": "TOPSECRET", "notes": "<p>Runs at <b>2am</b></p>"}},
         },
         "docs-locations": {"loc-1": {"organization_id": "org-a", "name": "HQ", "address_1": "1 Main St", "city": "Austin", "region": "TX"}},
         "docs-passwords": {"pw-1": password},
         "docs-ssl-certificates": {"ssl-1": {"organization_id": "org-a", "name": "www", "host": "www.example.com", "certificate": "-----BEGIN CERTIFICATE-----PEMDATA", "restricted": False}},
-        "docs-flexible-asset-types": {"type-1": {"organization_id": "org-a", "name": "Backup", "fields": [
+        "docs-flexible-asset-types": {assets.CONFIGURATION_TYPE_ID: {"organization_id": None, "name": "Configurations", "fields": [
+            {"key": "hostname", "name": "Hostname", "type": "Text"},
+            {"key": "primary_ip", "name": "Primary IP", "type": "Text"},
+            {"key": "warranty_expires_at", "name": "Warranty expires", "type": "Date"},
+        ]}, "type-1": {"organization_id": "org-a", "name": "Backup", "fields": [
             {"key": "vendor", "name": "Vendor", "type": "Text"},
             {"name": "Schedule", "type": "Header"},
             {"key": "nightly", "name": "Nightly", "type": "Checkbox"},
             {"key": "secret", "name": "Admin password", "type": "Password"},
             {"key": "notes", "name": "Notes", "type": "Textbox"},
         ]}},
-        "docs-flexible-assets": {"fa-1": {"organization_id": "org-a", "flexible_asset_type_id": "type-1", "name": "Veeam", "restricted": False,
-                                          "traits": {"vendor": "Veeam", "nightly": True, "secret": "TOPSECRET", "notes": "<p>Runs at <b>2am</b></p>"}}},
         "docs-attachments": {
             "att-1": {"organization_id": "org-a", "parent_type": "documents", "parent_id": "doc-1", "file_name": "rack.png", "content_type": "image/png",
                       "size_bytes": len(PNG), "storage_location": "docs-content", "storage_path": "org-a/rack.png", "restricted": False},
@@ -165,7 +169,7 @@ def test_runbook_html_is_standalone_paginated_and_complete(env):
     assert "Line one\nLine 2 &lt; 3 &amp; 4" in html
     assert "<script>window.pwned" not in html and "javascript:" not in html
     # Sections in order with records as label/value blocks.
-    order = [html.index(f'id="rb-org-a-{kind}"') for kind in ("documents", "configurations", "locations", "passwords", "ssl_certificates", "flexible_assets")]
+    order = [html.index(f'id="rb-org-a-{kind}"') for kind in ("documents", "locations", "passwords", "ssl_certificates", "flexible_assets")]
     assert order == sorted(order)
     assert "<dt>Hostname</dt><dd>fw01</dd>" in html and "<dt>Warranty expires</dt><dd>Mar 1, 2027</dd>" in html
     assert "Retired" not in html and "Old doc" not in html

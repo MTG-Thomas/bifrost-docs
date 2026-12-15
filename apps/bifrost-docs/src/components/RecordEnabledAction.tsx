@@ -7,8 +7,9 @@ import { BfAlert } from "./bifrost/BfAlert";
 import { BfButton } from "./bifrost/BfButton";
 import { BfDialog } from "./bifrost/BfDialog";
 
-export function RecordEnabledAction({ table, recordId, organizationId, name, singular, enabled, imported, disabled, onUpdated }: {
+export function RecordEnabledAction({ table, recordKind, recordId, organizationId, name, singular, enabled, imported, disabled, onUpdated }: {
   table: string;
+  recordKind: string | null;
   recordId: string;
   organizationId: string;
   name: string;
@@ -34,8 +35,8 @@ export function RecordEnabledAction({ table, recordId, organizationId, name, sin
     setSaving(true);
     setError("");
     try {
-      const result = table === "docs-configurations" || table === "docs-flexible-assets"
-        ? await update.mutate({ kind: table.slice(5), record_id: recordId, values: { is_enabled: targetEnabled } })
+      const result = recordKind
+        ? await update.mutate({ kind: recordKind, record_id: recordId, values: { is_enabled: targetEnabled } })
         : await tables.update(table, recordId, { is_enabled: targetEnabled }, organizationId || undefined);
       if (!result) throw new Error("This record is no longer available. Refresh the page before trying again.");
       setOpen(false);

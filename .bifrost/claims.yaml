@@ -213,3 +213,69 @@ claims:
           - row: kind
           - path
       select: value
+  961bc46a-9b2c-4890-894e-2a594a79333f:
+    id: 961bc46a-9b2c-4890-894e-2a594a79333f
+    name: docs_completed_upgrades
+    description: Verified data versions available to the Docs app.
+    type: list
+    query:
+      table: docs-upgrades
+      where:
+        eq:
+        - row: state
+        - complete
+      select: upgrade
+  38db2686-6178-4d29-a7d5-4e24f36e259f:
+    id: 38db2686-6178-4d29-a7d5-4e24f36e259f
+    name: docs_legacy_itglue_file_paths
+    description: Pre-upgrade asset paths included in all-asset grants.
+    type: list
+    query:
+      table: docs-type-grants
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - or:
+          - eq:
+            - row: principal_kind
+            - organization
+          - and:
+            - eq:
+              - row: principal_kind
+              - user
+            - eq:
+              - row: principal_id
+              - user: user_id
+        - eq:
+          - row: type_key
+          - flexible-assets:*
+      select: legacy_itglue_prefix
+  15c28628-44bb-4391-b929-9c644a030337:
+    id: 15c28628-44bb-4391-b929-9c644a030337
+    name: docs_legacy_bifrost_file_paths
+    description: Pre-upgrade asset paths included in all-asset grants.
+    type: list
+    query:
+      table: docs-type-grants
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - or:
+          - eq:
+            - row: principal_kind
+            - organization
+          - and:
+            - eq:
+              - row: principal_kind
+              - user
+            - eq:
+              - row: principal_id
+              - user: user_id
+        - eq:
+          - row: type_key
+          - flexible-assets:*
+      select: legacy_bifrost_prefix

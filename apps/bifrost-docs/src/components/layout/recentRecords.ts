@@ -110,7 +110,8 @@ export function useRecentRecords() {
       }
       try {
         if (!belongsToScope(item, organizationId)) return null;
-        const document = await tables.get(catalogEntry(item.kind).table, item.id, item.organizationId);
+        const entry = catalogEntry(item.kind);
+        const document = await tables.get(entry.table, item.id, item.organizationId);
         if (!document || !current() || document.data?.organization_id !== item.organizationId) return null;
         const name = typeof document.data?.name === "string" && document.data.name.trim() ? document.data.name : null;
         return name ? { ...item, name } : null;

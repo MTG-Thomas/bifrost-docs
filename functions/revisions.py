@@ -6,7 +6,7 @@ from typing import Any
 
 from bifrost import UserError, context, tables, workflow
 
-from modules import docs_access, revisions
+from modules import assets, docs_access, revisions
 from functions import record_writes
 from modules.asset_traits import public_trait_keys
 from modules.document_metadata import METADATA_FIELDS, normalize as normalize_document_metadata
@@ -28,7 +28,7 @@ async def _authorized_record(kind: str, record_id: str, *, write: bool) -> tuple
         raise UserError("This kind of record has no revision history") from None
     row_id = str(record_id or "").strip()
     row = await tables.get(table, row_id) if row_id else None
-    if row is None:
+    if row is None or not assets.matches_kind(kind, _data(row)):
         raise UserError("Record not found")
     data = _data(row)
     org_id = str(data.get("organization_id") or "")
@@ -82,6 +82,8 @@ async def _audit(org_id: str, event_type: str, record_id: str, kind: str, summar
 async def docs_update_record(kind: str, record_id: str, values: dict[str, Any]) -> dict[str, Any]:
     if kind not in EDITABLE_KINDS:
         raise UserError("This kind of record is edited elsewhere")
+    if kind in record_writes.KINDS:
+        await assets.require_ready()
     row_id, data, org_id = await _authorized_record(kind, record_id, write=True)
     if kind in record_writes.KINDS:
         result = await record_writes._write(kind, org_id, row_id, values)
@@ -99,13 +101,16 @@ async def docs_update_record(kind: str, record_id: str, values: dict[str, Any]) 
 
 @workflow(name="docs_list_revisions", description="Earlier revisions of a document or record, newest first, without secret values.", category="Bifrost Docs")
 async def docs_list_revisions(kind: str, record_id: str) -> dict[str, Any]:
+    if kind in record_writes.KINDS:
+        await assets.require_ready()
     row_id, data, org_id = await _authorized_record(kind, record_id, write=False)
-    rows = await revisions.history(row_id, org_id)
-    keys = await public_trait_keys(data["flexible_asset_type_id"]) if kind == "flexible-assets" else set()
+    history_kind = "flexible-assets" if kind in assets.KINDS else kind
+    rows = await revisions.history(history_kind, row_id, org_id)
+    keys = await public_trait_keys(data["flexible_asset_type_id"]) if kind in assets.KINDS else set()
 
     def visible(values):
         result = revisions.public_values(kind, values)
-        if kind == "flexible-assets":
+        if kind in assets.KINDS:
             traits = values.get("traits")
             result["traits"] = {k: v for k, v in traits.items() if k in keys} if isinstance(traits, dict) else {}
         return result
@@ -114,7 +119,7 @@ async def docs_list_revisions(kind: str, record_id: str) -> dict[str, Any]:
     newer = revisions.snapshot(kind, data)  # each revision is compared with the state that replaced it
     for revision_id, revision in rows:
         values = revision.get("values") if isinstance(revision.get("values"), dict) else {}
-        if revision.get("kind") != kind or (kind == "flexible-assets" and
+        if revision.get("kind") != history_kind or (kind in assets.KINDS and
                 values.get("flexible_asset_type_id") != data.get("flexible_asset_type_id")):
             continue
         items.append({
@@ -136,6 +141,8 @@ async def docs_restore_revision(revision_id: str) -> dict[str, Any]:
     if revision is None:
         raise UserError("Revision not found")
     kind = str(revision.get("kind") or "")
+    if kind in record_writes.KINDS:
+        await assets.require_ready()
     row_id, data, org_id = await _authorized_record(kind, str(revision.get("record_id") or ""), write=True)
     if str(revision.get("organization_id") or "") != org_id:
         raise UserError("Revision not found")

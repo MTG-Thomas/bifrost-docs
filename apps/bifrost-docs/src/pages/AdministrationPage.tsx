@@ -12,8 +12,8 @@ export const ADMINISTRATION_SECTIONS = [
   { name: "Runbooks", href: "/runbook", icon: Printer, description: "Generate a print-ready runbook file for one or more organizations.", providerOnly: false },
   { name: "Audit trail", href: "/global/audit-trail", icon: ScrollText, description: "Who viewed, changed, revealed, or exported documentation, across every organization.", providerOnly: true },
   { name: "Audit trail", href: "/audit-trail", icon: ScrollText, description: "Who viewed, changed, revealed, or exported your organization's documentation.", providerOnly: false, customerOnly: true },
-  { name: "Configuration types & statuses", href: "/settings/configuration-types", icon: Tags, description: "Manage the configuration types and statuses used to classify devices.", providerOnly: true },
-  { name: "Settings", href: "/settings", icon: SettingsIcon, description: "Access, IT Glue links, custom asset types, knowledge, and backup and recovery.", providerOnly: true },
+  { name: "Asset types", href: "/settings/custom-asset-types", icon: Tags, description: "Manage shared asset types, fields and templates.", providerOnly: true },
+  { name: "Settings", href: "/settings", icon: SettingsIcon, description: "Access, IT Glue links, navigation, knowledge, and backup and recovery.", providerOnly: true },
 ] as const;
 
 /** Customer administrators see only their own exports, runbooks and audit trail. */

@@ -13,12 +13,12 @@ from typing import Any
 
 from bifrost import UserError, context, tables, workflow
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules import record_journal as journal
 from modules.migration_core import shared_asset_type_id, stable_id
 
 TYPES_TABLE = "docs-flexible-asset-types"
-ASSETS_TABLE = "docs-flexible-assets"
+ASSETS_TABLE = assets.ASSETS_TABLE
 GRANTS_TABLE = "docs-type-grants"
 STAFF_TABLE = "docs-staff-access"
 MAP_TABLE = "docs-source-map"
@@ -264,6 +264,7 @@ async def docs_manage_asset_type(
 ) -> dict[str, str]:
     """Mutate one shared definition without remapping individual assets or grants."""
     await docs_access.require_provider_admin("Managing custom asset types", context)
+    await assets.require_ready()
     if not isinstance(action, str) or action not in {"create", "import", "update", "delete"}:
         raise UserError("action must be create, import, update, or delete")
     org = str(getattr(context, "org_id", "") or "").strip()
@@ -314,7 +315,7 @@ async def docs_manage_asset_type(
                 raise UserError("Asset type not found")
             before = _data(row)
             if action == "delete":
-                referenced = await tables.query(ASSETS_TABLE, where={"flexible_asset_type_id": row_id}, limit=1, skip_count=True)
+                referenced = await tables.query(ASSETS_TABLE, where={"flexible_asset_type_id": row_id, **assets.asset_where("flexible-assets")}, limit=1, skip_count=True)
                 if list(getattr(referenced, "documents", None) or []):
                     raise UserError("This type has assets. Set it inactive to preserve their field definitions.")
                 patch: dict[str, Any] = {}
@@ -379,6 +380,7 @@ def plan_type_consolidation(type_rows: list[tuple[str, dict[str, Any]]], provide
     category="Bifrost Docs",
 )
 async def docs_consolidate_asset_types(dry_run: bool = True, delete_copies: bool = False) -> dict[str, Any]:
+    await assets.require_ready()
     if not docs_access.caller_is_provider(context):
         raise UserError("Only provider Docs administrators can consolidate asset types")
     provider = str(getattr(context, "org_id", "") or "")
@@ -386,7 +388,8 @@ async def docs_consolidate_asset_types(dry_run: bool = True, delete_copies: bool
     shared, remap = plan_type_consolidation(type_rows, provider)
     old_ids = set(remap)
 
-    assets = [row for row in await _all(ASSETS_TABLE) if str(_data(row).get("flexible_asset_type_id") or "") in old_ids]
+    asset_rows = [row for row in await _all(ASSETS_TABLE, {})
+                  if str(_data(row).get("flexible_asset_type_id") or "") in old_ids]
 
     grant_writes: dict[str, dict[str, Any]] = {}
     grant_deletes: set[str] = set()
@@ -430,7 +433,7 @@ async def docs_consolidate_asset_types(dry_run: bool = True, delete_copies: bool
 
     stats = {
         "dry_run": dry_run, "type_rows": len(type_rows), "shared_types": len(shared), "copies": len(remap),
-        "assets_repointed": len(assets), "grants_written": len(grant_writes), "grants_removed": len(grant_deletes),
+        "assets_repointed": len(asset_rows), "grants_written": len(grant_writes), "grants_removed": len(grant_deletes),
         "staff_written": len(staff_writes), "staff_removed": len(staff_deletes), "maps_repointed": len(maps),
         "copies_deleted": 0,
     }
@@ -438,7 +441,7 @@ async def docs_consolidate_asset_types(dry_run: bool = True, delete_copies: bool
         return stats
 
     await _gather([tables.upsert(TYPES_TABLE, type_id, data) for type_id, data in shared.items()])
-    await _gather([tables.update(ASSETS_TABLE, str(row.id), {"flexible_asset_type_id": remap[str(_data(row)["flexible_asset_type_id"])]}) for row in assets])
+    await _gather([tables.update(ASSETS_TABLE, str(row.id), {"flexible_asset_type_id": remap[str(_data(row)["flexible_asset_type_id"])]}) for row in asset_rows])
     await _gather([tables.upsert(GRANTS_TABLE, row_id, data) for row_id, data in grant_writes.items()])
     await _gather([tables.delete_document(GRANTS_TABLE, row_id) for row_id in grant_deletes])
     await _gather([tables.upsert(STAFF_TABLE, row_id, data) for row_id, data in staff_writes.items()])

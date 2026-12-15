@@ -41,7 +41,7 @@
 .docs-shell__sidebar-nav [data-sidebar-nav-item] { min-height: 36px; padding: 0 10px; border-left: 2px solid transparent; border-radius: 0; color: var(--bf-muted); font-size: 13px; font-weight: 500; }
 .docs-shell__sidebar-nav [data-sidebar-nav-item]:hover { background: transparent; color: var(--bf-ink); }
 .docs-shell__sidebar-nav [data-sidebar-nav-item][data-active="true"] { border-left-color: var(--bf-primary); background: color-mix(in srgb, var(--bf-primary) 8%, transparent); color: var(--bf-primary); font-weight: 650; }
-.docs-shell__sidebar-nav [data-sidebar-section] { padding: 5px 10px; color: var(--bf-muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.docs-shell__sidebar-nav [data-sidebar-section] { padding: 5px 8px 5px 10px; color: var(--bf-muted); font-size: 10px; font-weight: 700; letter-spacing: .035em; }
 .docs-shell__rail-toggle { position: absolute; top: 16px; right: 10px; }
 .docs-shell__sidebar[data-collapsed="true"] { align-items: center; padding-inline: 8px; }
 .docs-shell__sidebar[data-collapsed="true"] .docs-shell__rail-top { width: 100%; justify-items: center; }

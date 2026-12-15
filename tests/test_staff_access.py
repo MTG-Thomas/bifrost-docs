@@ -61,7 +61,8 @@ def _as(env, monkeypatch, user_id):
 def test_file_prefixes_cover_each_org_and_type_segment() -> None:
     assert staff_access.file_prefixes(None, ["org-a"]) == ["org-a"]
     assert staff_access.file_prefixes(["passwords", "flexible-assets:*"], ["org-a"]) == [
-        "org-a/bifrost/flexible_assets", "org-a/bifrost/passwords", "org-a/itglue/flexible_assets", "org-a/itglue/passwords"]
+        "org-a/bifrost/configurations", "org-a/bifrost/flexible_assets", "org-a/bifrost/passwords",
+        "org-a/itglue/configurations", "org-a/itglue/flexible_assets", "org-a/itglue/passwords"]
 
 
 def test_staff_are_unlimited_until_an_administrator_limits_them(env, monkeypatch) -> None:

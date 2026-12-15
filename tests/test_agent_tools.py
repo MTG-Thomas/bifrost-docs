@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from functions import agent_tools, revisions as revision_workflows
-from modules import docs_access, revisions
+from modules import assets, docs_access, revisions
 
 PROVIDER = SimpleNamespace(org_id="provider", user_id="user-1", name="Pat", is_platform_admin=False, organization=SimpleNamespace(is_provider=True))
 CUSTOMER = SimpleNamespace(org_id="org-a", user_id="user-1", name="Cy", is_platform_admin=False, organization=SimpleNamespace(is_provider=False))
@@ -52,7 +52,7 @@ def env(monkeypatch, revision_store):
         ("docs-passwords", "pw-2"): {"organization_id": "org-b", "name": "Office 365 Global Admin", "restricted": False, "archived": False, "secret_ciphertext": "SECRET2"},
         ("docs-passwords", "pw-3"): {"organization_id": "org-b", "name": "365 break glass", "restricted": True, "archived": False},
         ("docs-passwords", "pw-old"): {"organization_id": "org-a", "name": "Old 365", "restricted": False, "archived": True},
-        ("docs-configurations", "cfg-1"): {"organization_id": "org-a", "name": "Legacy server", "hostname": "srv-01", "archived": False},
+        (assets.ASSETS_TABLE, "cfg-1"): {"organization_id": "org-a", "name": "Legacy server", "traits": {"hostname": "srv-01"}, "flexible_asset_type_id": assets.CONFIGURATION_TYPE_ID, "archived": False},
     }
     store = Store(rows)
     for module in (agent_tools, revision_workflows):
@@ -98,10 +98,10 @@ def test_bulk_rename_keeps_revisions_and_reports_failures(env) -> None:
 
 def test_archive_and_restore_records(env) -> None:
     result = asyncio.run(agent_tools.docs_agent_set_archived("configurations", ["cfg-1"]))
-    assert result["changed"] == ["cfg-1"] and env.store.rows[("docs-configurations", "cfg-1")]["archived"] is True
+    assert result["changed"] == ["cfg-1"] and env.store.rows[(assets.ASSETS_TABLE, "cfg-1")]["archived"] is True
     assert asyncio.run(agent_tools.docs_agent_set_archived("configurations", ["cfg-1"]))["unchanged"] == ["cfg-1"]
     asyncio.run(agent_tools.docs_agent_set_archived("configurations", ["cfg-1"], archived=False))
-    assert env.store.rows[("docs-configurations", "cfg-1")]["archived"] is False
+    assert env.store.rows[(assets.ASSETS_TABLE, "cfg-1")]["archived"] is False
 
 
 def test_customers_and_readers_are_refused(env, monkeypatch, docs_roles) -> None:
@@ -121,7 +121,7 @@ def test_customers_and_readers_are_refused(env, monkeypatch, docs_roles) -> None
 
 def test_staff_limits_narrow_what_the_agent_sees(env, monkeypatch) -> None:
     async def limited():
-        return {"configurations"}, {"org-a"}
+        return {assets.CONFIGURATION_TYPE_ID}, {"org-a"}
     monkeypatch.setattr(docs_access, "staff_scope", limited)
     with pytest.raises(docs_access.UserError, match="kind of record"):
         asyncio.run(agent_tools.docs_agent_find_records("passwords"))

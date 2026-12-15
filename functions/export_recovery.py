@@ -21,10 +21,10 @@ from bifrost import UserError, config, context, files, integrations, tables, too
 from functions.migration import (
     ACTIVE_STATUSES, ATTACHMENTS_TABLE, FILE_ORG_GRANTS_TABLE, ITEMS_TABLE,
     TRANSFER_VERSION, _absolute_platform_url, _attachment_storage_path, _data,
-    _get_run, _hydrate_resource, _included_of_type, _now, _require_migration_operator,
+    _get_run, _hydrate_resource, _included_of_type, _is_source_owned_destination, _now, _require_migration_operator,
     _update_run,
 )
-from modules import docs_access
+from modules import assets, docs_access
 from modules.itglue_api import ITGlueClient, ITGlueError, _reject_unexpected_html, attributes, scrub_secrets
 from modules.managed_files import complete_signed_upload
 from modules.migration_core import RESOURCE_SPECS, attr, safe_file_name, stable_id
@@ -186,6 +186,7 @@ def _require_idle_migration(run: dict[str, Any]) -> None:
 @tool(name="docs_export_recovery_start", description="Recover failed non-password files through encrypted scoped IT Glue exports.")
 async def docs_export_recovery_start(run_id: str) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     _require_idle_migration(run)
     previous = run.get("recovery") or {}
@@ -204,6 +205,7 @@ async def docs_export_recovery_start(run_id: str) -> dict[str, Any]:
 @tool(name="docs_export_recovery_resume", description="Resume export file recovery from its persisted file checkpoint.")
 async def docs_export_recovery_resume(run_id: str) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     _require_idle_migration(run)
     state = await _reconcile_execution(run_id, dict(run.get("recovery") or {}))
@@ -289,7 +291,7 @@ async def _plan_page(run_id: str, state: dict[str, Any]) -> None:
         spec = next(spec for spec in RESOURCE_SPECS if spec.name == kind)
         destination_id = stable_id(target, kind, parent_id)
         parent = _data(await tables.get(spec.table, destination_id))
-        if parent.get("source_system") != "itglue" or parent.get("organization_id") != target or str(parent.get("source_id")) != parent_id:
+        if not _is_source_owned_destination(parent, target, parent_id, spec=spec):
             # A failed parent is not permission to attach bytes to a missing or
             # repointed destination. It remains an ordinary migration failure.
             continue
@@ -475,8 +477,7 @@ def _open_archive(url: str, connection: Any) -> tuple[RemoteZipReader, zipfile.Z
 async def _verify_parent(group: dict[str, Any], record: dict[str, Any]) -> None:
     spec = next(spec for spec in RESOURCE_SPECS if spec.name == record["kind"])
     parent = _data(await tables.get(spec.table, record["parent_id"]))
-    if (parent.get("source_system") != "itglue" or parent.get("organization_id") != group["target_org"]
-            or str(parent.get("source_id")) != record["parent_source_id"]
+    if (not _is_source_owned_destination(parent, group["target_org"], record["parent_source_id"], spec=spec)
             or bool(parent.get("restricted")) != record["restricted"]):
         raise UserError("The destination parent or its restriction changed; restart recovery to rebuild its file plan")
 
@@ -565,6 +566,7 @@ async def _transfer_member(run_id: str, generation: str, group: dict[str, Any], 
 @workflow(name="docs_export_recovery_step", description="Process one durable source export/file recovery checkpoint without local archive storage.")
 async def docs_export_recovery_step(run_id: str, generation: str) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     state = await _owned_state(run_id, generation)
     if state is None:
         return {"run_id": run_id, "status": "superseded"}
