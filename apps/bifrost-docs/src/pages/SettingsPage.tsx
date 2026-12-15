@@ -1,12 +1,12 @@
 import { AssetIcon } from "@/components/AssetIcon";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Download, ExternalLink, FileUp, Library, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useBifrostContext } from "bifrost";
 import { tables, useWorkflowMutation } from "@/lib/data";
 import { NavigationOrder } from "@/components/NavigationOrder";
 import { AssetTypeEditor, assetTypeDefaults, normalizeAssetTypeFields, safeAssetTypeFields, type AssetTypeValues } from "@/components/AssetTypeEditor";
-import { ASSET_TYPE_TEMPLATE_MAX_BYTES, assetTypeValuesFromTemplate, bundledAssetTypeTemplates, exportAssetTypeTemplate, parseAssetTypeTemplate } from "@/components/AssetTypeTemplates";
+import { ASSET_TYPE_TEMPLATE_MAX_BYTES, assetTypeFieldTemplate, assetTypeValuesFromTemplate, bundledAssetTypeTemplates, exportAssetTypeTemplate, parseAssetTypeTemplate } from "@/components/AssetTypeTemplates";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfSelect } from "@/components/bifrost/BfSelect";
@@ -43,12 +43,47 @@ const isAssetTypeDraft = (value: AssetTypeEditing): value is AssetTypeDraft => B
 function CustomAssetTypesSection() {
   // Asset types are one shared library for every organization; "shared" is only the load scope key.
   const [preview, setPreview] = useState<{ filename: string; json: string } | null>(null);
+  const [loadError, setLoadError] = useState("");
   const organizationId = "shared"; const [types, setTypes] = useState<Row[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [editing, setEditing] = useState<AssetTypeEditing>(null); const [saving, setSaving] = useState(false); const [templatePicker, setTemplatePicker] = useState(false); const [tableId, setTableId] = useState<string | null>(null); const [tableScope, setTableScope] = useState(""); const [realtimeRefresh, setRealtimeRefresh] = useState(0); const requestRef = useRef(0); const organizationRef = useRef(organizationId); const importInputRef = useRef<HTMLInputElement>(null); const manageAssetType = useWorkflowMutation<{ type_id: string }>("functions/asset_types.py::docs_manage_asset_type"); organizationRef.current = organizationId;
   const scope = organizationId;
-  const load = useCallback(async () => { if (organizationRef.current !== organizationId) return; const request = ++requestRef.current; const current = () => request === requestRef.current && organizationRef.current === organizationId; if (!organizationId) { if (current()) { setTypes([]); setTableId(null); setTableScope(""); setLoading(false); } return; } setLoading(true); setError(""); try { const result = await tables.query("docs-flexible-asset-types", { limit: 1000, order_by: "name", order_dir: "asc" }); if (!current()) return; setTableId(typeof result.table_id === "string" ? result.table_id : null); setTableScope(scope); setTypes((Array.isArray(result.documents) ? result.documents : []).map(assetTypeRow)); } catch (failure) { if (current()) { setTableId(null); setTableScope(""); setTypes([]); setError(errorText(failure)); } } finally { if (current()) setLoading(false); } }, [organizationId, realtimeRefresh, scope]);
-  useEffect(() => { requestRef.current += 1; setEditing(null); setTemplatePicker(false); setPreview(null); setTypes([]); setTableId(null); setTableScope(""); setError(""); }, [scope]);
+  const load = useCallback(async () => {
+    if (organizationRef.current !== organizationId) return;
+    const request = ++requestRef.current;
+    const current = () => request === requestRef.current && organizationRef.current === organizationId;
+    setLoading(true);
+    setError("");
+    setLoadError("");
+    try {
+      let resolvedTableId: string | null = null;
+      const rows = await queryAllPages(tables.query, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" }, {
+        isCurrent: current,
+        onTableResolved: (id) => { resolvedTableId = id; },
+      });
+      if (!rows || !current()) return;
+      setTableId(resolvedTableId);
+      setTableScope(scope);
+      setTypes(rows.map(assetTypeRow));
+    } catch (failure) {
+      if (!current()) return;
+      setTableId(null);
+      setTableScope("");
+      setTypes([]);
+      setLoadError(errorText(failure));
+    } finally {
+      if (current()) setLoading(false);
+    }
+  }, [organizationId, realtimeRefresh, scope]);
+  useEffect(() => { requestRef.current += 1; setEditing(null); setTemplatePicker(false); setPreview(null); setTypes([]); setTableId(null); setTableScope(""); setError(""); setLoadError(""); }, [scope]);
   useEffect(() => { void load(); }, [load]);
-  useTableInvalidation(editing || tableScope !== scope ? null : tableId, null, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setTypes([]); setLoading(false); setError(""); });
+  const creating = isAssetTypeDraft(editing);
+  useTableInvalidation((editing && !creating) || tableScope !== scope ? null : tableId, null, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setTypes([]); setLoading(false); setError(""); setLoadError(""); });
+  const fieldTemplates = useMemo(() => {
+    if (!creating) return [];
+    return types.flatMap((type) => normalizeAssetTypeFields(type.fields).flatMap((field, index) => {
+      const template = assetTypeFieldTemplate(field);
+      return template ? [{ id: `${type.id}-${index}`, assetType: String(type.name ?? type.id), field: template }] : [];
+    }));
+  }, [creating, types]);
   function openDraft(initial = assetTypeDefaults(), action: AssetTypeDraft["action"] = "create", notice?: string) { setError(""); setTemplatePicker(false); setEditing({ kind: "draft", action, initial, requestId: crypto.randomUUID(), notice }); }
   async function save(values: AssetTypeValues) {
     if (!organizationId) throw new Error("Choose an organization before saving an asset type.");
@@ -104,8 +139,29 @@ function CustomAssetTypesSection() {
       </CardContent>
     </Card>;
   }
-  const initial = isAssetTypeDraft(editing) ? editing.initial : editing ? assetTypeDefaults({ name: typeof editing.name === "string" ? editing.name : "", icon: typeof editing.icon === "string" ? editing.icon : "", active: editing.active !== false, fields: normalizeAssetTypeFields(editing.fields) }) : undefined;
-  return <div className="grid gap-4">{editing ? <Card><CardHeader><CardTitle>{isAssetTypeDraft(editing) ? "New asset type" : `Edit ${String(editing.name ?? "asset type")}`}</CardTitle></CardHeader><CardContent className="grid gap-4">{isAssetTypeDraft(editing) && <BfAlert tone="info" title="Shared definition">{editing.notice ?? "Saving creates a new shared definition for every organization. It does not change existing assets or template files."}</BfAlert>}<AssetTypeEditor initial={initial} saving={saving || manageAssetType.loading} sourceMapped={!isAssetTypeDraft(editing) && editing.source_system === "itglue"} onSave={save} onCancel={() => { setEditing(null); void load(); }} /></CardContent></Card> : <><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Asset types</h2><p className="text-sm text-muted-foreground">Types are shared across all organizations. Each organization keeps its own asset records.</p></div><div className="flex flex-wrap gap-2"><BfButton icon={<Plus size={15} />} onClick={() => openDraft()}>New asset type</BfButton><BfButton variant="secondary" icon={<Library size={15} />} onClick={() => setTemplatePicker((open) => !open)}>From template</BfButton><BfButton variant="secondary" icon={<FileUp size={15} />} onClick={() => importInputRef.current?.click()}>Import JSON</BfButton><input ref={importInputRef} className="sr-only" type="file" accept="application/json,.json" aria-label="Import asset type JSON" onChange={(event) => void importTemplate(event)} /></div></div>{templatePicker && <Card><CardHeader><CardTitle>Starter templates</CardTitle></CardHeader><CardContent className="grid gap-3">{bundledAssetTypeTemplates.map((template) => <div className="rounded border border-[var(--bf-line)] p-3" key={template.name}><div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{template.name}</strong><p className="text-sm text-muted-foreground">{template.fields.map((field) => `${field.name}${field.required ? " (required)" : ""}${field.options ? `: ${field.options.join(", ")}` : ""}`).join(" · ")}</p></div><BfButton variant="secondary" onClick={() => openDraft(assetTypeValuesFromTemplate(template))}>Use {template.name} template</BfButton></div></div>)}</CardContent></Card>}{error && <BfAlert tone="danger" title="Asset type action failed">{error}<div className="mt-2"><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void load()}>Retry</BfButton></div></BfAlert>}{loading ? <p className="text-sm text-muted-foreground">Loading asset types…</p> : types.length === 0 ? <BfAlert tone="info" title="No asset types">Create a native type, use a starter template, import JSON, or run the IT Glue migration.</BfAlert> : <div className="grid gap-2">{types.map((type) => { const exportBlocked = type.source_system === "itglue" || normalizeAssetTypeFields(type.fields).some((field) => field.readOnly); return <Card key={type.id}><CardContent className="flex flex-wrap items-center gap-3 py-3"><AssetIcon name={type.icon} size={18} aria-hidden="true" /><div className="min-w-40 flex-1"><strong>{String(type.name ?? type.id)}</strong><p className="text-xs text-muted-foreground">{Array.isArray(type.fields) ? type.fields.length : 0} fields{type.source_system === "itglue" ? " · mapped from IT Glue" : ""}{exportBlocked ? " · portable export unavailable for source-only fields" : ""}</p></div><BfSwitch checked={type.active !== false} label={type.active === false ? "Inactive" : "Active"} ariaLabel={`Set ${String(type.name ?? "asset type")} active`} onChange={(active) => void setActive(type, active)} /><BfButton variant="secondary" onClick={() => setEditing(type)}>Edit</BfButton>{!exportBlocked && <BfButton variant="secondary" icon={<Download size={15} />} onClick={() => exportType(type)}>Export JSON</BfButton>}<BfButton variant="danger" icon={<Trash2 size={15} />} onClick={() => void remove(type)}>Delete</BfButton></CardContent></Card>; })}</div>}</>}</div>;
+  if (editing) {
+    const initial = creating ? editing.initial : assetTypeDefaults({
+      name: typeof editing.name === "string" ? editing.name : "",
+      icon: typeof editing.icon === "string" ? editing.icon : "",
+      active: editing.active !== false,
+      fields: normalizeAssetTypeFields(editing.fields),
+    });
+    return <Card>
+      <CardHeader><CardTitle>{creating ? "New asset type" : `Edit ${String(editing.name ?? "asset type")}`}</CardTitle></CardHeader>
+      <CardContent className="grid gap-4">
+        {creating && <BfAlert tone="info" title="Shared definition">{editing.notice ?? "Saving creates a new shared definition for every organization. It does not change existing assets or template files."}</BfAlert>}
+        <AssetTypeEditor
+          initial={initial}
+          saving={saving || manageAssetType.loading}
+          sourceMapped={!creating && editing.source_system === "itglue"}
+          fieldTemplates={creating ? { items: fieldTemplates, loading, error: loadError, onRetry: () => void load() } : undefined}
+          onSave={save}
+          onCancel={() => { setEditing(null); void load(); }}
+        />
+      </CardContent>
+    </Card>;
+  }
+  return <div className="grid gap-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Asset types</h2><p className="text-sm text-muted-foreground">Types are shared across all organizations. Each organization keeps its own asset records.</p></div><div className="flex flex-wrap gap-2"><BfButton icon={<Plus size={15} />} onClick={() => openDraft()}>New asset type</BfButton><BfButton variant="secondary" icon={<Library size={15} />} onClick={() => setTemplatePicker((open) => !open)}>From template</BfButton><BfButton variant="secondary" icon={<FileUp size={15} />} onClick={() => importInputRef.current?.click()}>Import JSON</BfButton><input ref={importInputRef} className="sr-only" type="file" accept="application/json,.json" aria-label="Import asset type JSON" onChange={(event) => void importTemplate(event)} /></div></div>{templatePicker && <Card><CardHeader><CardTitle>Starter templates</CardTitle></CardHeader><CardContent className="grid gap-3">{bundledAssetTypeTemplates.map((template) => <div className="rounded border border-[var(--bf-line)] p-3" key={template.name}><div className="flex flex-wrap items-center justify-between gap-2"><div><strong>{template.name}</strong><p className="text-sm text-muted-foreground">{template.fields.map((field) => `${field.name}${field.required ? " (required)" : ""}${field.options ? `: ${field.options.join(", ")}` : ""}`).join(" · ")}</p></div><BfButton variant="secondary" onClick={() => openDraft(assetTypeValuesFromTemplate(template))}>Use {template.name} template</BfButton></div></div>)}</CardContent></Card>}{(error || loadError) && <BfAlert tone="danger" title="Asset type action failed">{error || loadError}<div className="mt-2"><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void load()}>Retry</BfButton></div></BfAlert>}{loading ? <p className="text-sm text-muted-foreground">Loading asset types…</p> : types.length === 0 ? <BfAlert tone="info" title="No asset types">Create a native type, use a starter template, import JSON, or run the IT Glue migration.</BfAlert> : <div className="grid gap-2">{types.map((type) => { const exportBlocked = type.source_system === "itglue" || normalizeAssetTypeFields(type.fields).some((field) => field.readOnly); return <Card key={type.id}><CardContent className="flex flex-wrap items-center gap-3 py-3"><AssetIcon name={type.icon} size={18} aria-hidden="true" /><div className="min-w-40 flex-1"><strong>{String(type.name ?? type.id)}</strong><p className="text-xs text-muted-foreground">{Array.isArray(type.fields) ? type.fields.length : 0} fields{type.source_system === "itglue" ? " · mapped from IT Glue" : ""}{exportBlocked ? " · portable export unavailable for source-only fields" : ""}</p></div><BfSwitch checked={type.active !== false} label={type.active === false ? "Inactive" : "Active"} ariaLabel={`Set ${String(type.name ?? "asset type")} active`} onChange={(active) => void setActive(type, active)} /><BfButton variant="secondary" onClick={() => setEditing(type)}>Edit</BfButton>{!exportBlocked && <BfButton variant="secondary" icon={<Download size={15} />} onClick={() => exportType(type)}>Export JSON</BfButton>}<BfButton variant="danger" icon={<Trash2 size={15} />} onClick={() => void remove(type)}>Delete</BfButton></CardContent></Card>; })}</div>}</div>;
 }
 
 function KnowledgeSection() {
