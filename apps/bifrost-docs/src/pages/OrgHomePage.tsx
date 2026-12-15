@@ -8,19 +8,19 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { trackRecentRecord, useRecentRecords } from "@/components/layout/recentRecords";
 import { relativeTime } from "@/components/wiki/DocumentReader";
-import { enabledRecordWhere } from "@/lib/catalog";
+import { coreCountTargets, enabledRecordWhere } from "@/lib/catalog";
 import { canSeeType, useMyAccess } from "@/lib/docs-settings";
 import { DashTiles } from "@/components/site/SiteHealth";
 import "./HomePages.css";
 
-type Tile = { kind: string; route: string; label: string; icon: LucideIcon; table: string; where: Record<string, unknown> };
+type Tile = { kind: string; route: string; label: string; icon: LucideIcon };
 const TILES: Tile[] = [
-  { kind: "documents", route: "documents", label: "Documents", icon: FileText, table: "docs-documents", where: { archived: { ne: true } } },
-  { kind: "passwords", route: "passwords", label: "Passwords", icon: KeyRound, table: "docs-passwords", where: {} },
-  { kind: "locations", route: "locations", label: "Locations", icon: MapPin, table: "docs-locations", where: enabledRecordWhere() },
-  { kind: "domains", route: "domains", label: "Domains", icon: Globe, table: "docs-domains", where: { archived: { ne: true } } },
-  { kind: "ssl-certificates", route: "ssl-certificates", label: "SSL certificates", icon: ShieldCheck, table: "docs-ssl-certificates", where: { archived: { ne: true } } },
-  { kind: "flexible-assets", route: "assets", label: "Assets", icon: Layers, table: "docs-assets", where: enabledRecordWhere() },
+  { kind: "documents", route: "documents", label: "Documents", icon: FileText },
+  { kind: "passwords", route: "passwords", label: "Passwords", icon: KeyRound },
+  { kind: "locations", route: "locations", label: "Locations", icon: MapPin },
+  { kind: "domains", route: "domains", label: "Domains", icon: Globe },
+  { kind: "ssl-certificates", route: "ssl-certificates", label: "SSL certificates", icon: ShieldCheck },
+  { kind: "flexible-assets", route: "assets", label: "Assets", icon: Layers },
 ];
 export const RECORD_ICONS: Record<string, LucideIcon> = { documents: FileText, passwords: KeyRound, locations: MapPin, domains: Globe, "ssl-certificates": ShieldCheck, "flexible-assets": Layers };
 const KIND_LABELS: Record<string, string> = { documents: "Document", passwords: "Password", locations: "Location", domains: "Domain", "ssl-certificates": "SSL certificate", "flexible-assets": "Asset" };
@@ -33,12 +33,15 @@ function useOrganizationOverview(organizationId: string) {
     if (!organizationId) return;
     let active = true;
     setState({ counts: {}, documents: null, error: "" });
-    for (const tile of TILES) {
-      tables.query(tile.table, { where: { organization_id: organizationId, ...tile.where }, limit: 1, offset: 0 })
-        .then(result => { if (active) setState(current => ({ ...current, counts: { ...current.counts, [tile.kind]: Number(result?.total) || 0 } })); })
-        .catch(() => { if (active) setState(current => ({ ...current, counts: { ...current.counts, [tile.kind]: null } })); });
+    const targets = [...coreCountTargets(organizationId), {
+      key: "flexible-assets", table: "docs-assets", where: { ...enabledRecordWhere(), organization_id: organizationId },
+    }];
+    for (const tile of targets) {
+      tables.query(tile.table, { limit: 1, where: tile.where })
+        .then(result => { if (active) setState(current => ({ ...current, counts: { ...current.counts, [tile.key]: Number(result?.total) || 0 } })); })
+        .catch(() => { if (active) setState(current => ({ ...current, counts: { ...current.counts, [tile.key]: null } })); });
     }
-    tables.query("docs-documents", { where: { organization_id: organizationId, archived: { ne: true } }, limit: 8, offset: 0, order_by: "source_updated_at", order_dir: "desc" })
+    tables.query("docs-documents", { where: { organization_id: organizationId, archived: { ne: true } }, limit: 8, skip_count: true, order_by: "source_updated_at", order_dir: "desc" })
       .then(result => {
         if (!active) return;
         const documents = (Array.isArray(result?.documents) ? result.documents : []).map((row: { id: string; data?: Record<string, unknown> }) => ({ id: row.id, name: typeof row.data?.name === "string" && row.data.name ? row.data.name : "Untitled document", updated: typeof row.data?.source_updated_at === "string" ? row.data.source_updated_at : undefined }));

@@ -898,7 +898,7 @@ workflows:
     path: functions/record_writes.py
     function_name: docs_upsert_records
     type: workflow
-    description: "Sync a batch of configurations and custom assets by source system and source ID."
+    description: "Sync asset fields and optional read-only integration cards by source system and source ID."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -946,4 +946,37 @@ workflows:
     category: Bifrost Docs
     access_level: role_based
     role_names: ['Bifrost Docs Administrator']
+    timeout_seconds: 120
+  c27e0b6f-7f7b-41aa-ae26-c882e6928bf2:
+    id: c27e0b6f-7f7b-41aa-ae26-c882e6928bf2
+    name: docs_integration_sources_admin_list
+    path: functions/integration_sources.py
+    function_name: docs_integration_sources_admin_list
+    type: workflow
+    description: Discover visible integration card and dashboard sources with provider-managed branding.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Administrator']
+    timeout_seconds: 120
+  637cbe68-3c2a-4c8e-bbb8-12a19bb77b1c:
+    id: 637cbe68-3c2a-4c8e-bbb8-12a19bb77b1c
+    name: docs_integration_sources_save
+    path: functions/integration_sources.py
+    function_name: docs_integration_sources_save
+    type: workflow
+    description: Save provider-managed display branding for a discovered integration source.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Administrator']
+    timeout_seconds: 120
+  39efa88f-fd1b-495c-8bf3-bfd7247a0a7e:
+    id: 39efa88f-fd1b-495c-8bf3-bfd7247a0a7e
+    name: docs_integration_source_branding
+    path: functions/integration_sources.py
+    function_name: docs_integration_source_branding
+    type: workflow
+    description: Return branding only for explicitly requested integration source keys.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Reader', 'Bifrost Docs Editor', 'Bifrost Docs Administrator']
     timeout_seconds: 120

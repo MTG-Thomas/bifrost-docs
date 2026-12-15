@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -9,8 +9,9 @@ const mocks = vi.hoisted(() => ({
   organizationId: "org-a",
 }));
 vi.mock("bifrost", () => ({ tables: { query: mocks.query, subscribe: mocks.subscribe }, useWorkflowMutation: () => ({ mutate: async () => ({ all_types: true, types: [] }), loading: false }) }));
-vi.mock("./useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizationId: mocks.organizationId }) }));
+vi.mock("./useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizationId: mocks.organizationId, selected: { id: mocks.organizationId, name: "Example" } }) }));
 
+import { OrgHomePage } from "@/pages/OrgHomePage";
 import { Sidebar } from "./Sidebar";
 
 function response(table: string) {
@@ -235,6 +236,39 @@ describe("Sidebar realtime data", () => {
     expect(screen.getByRole("link", { name: "Endpoints" })).toBeVisible();
     resolveTypeRefresh(response("docs-flexible-asset-types"));
     Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
+  });
+
+  it("shares scoped count requests between the sidebar and organization home", async () => {
+    mocks.query.mockResolvedValue({ documents: [], total: 3 });
+    mocks.subscribe.mockReturnValue(vi.fn());
+    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /><OrgHomePage /></MemoryRouter>);
+    const tiles = await screen.findByRole("navigation", { name: "Record types" });
+    await waitFor(() => expect(within(tiles).getAllByText("3")).toHaveLength(6));
+    await screen.findByRole("navigation", { name: "Documentation navigation" });
+    for (const table of ["docs-documents", "docs-locations", "docs-domains", "docs-ssl-certificates", "docs-passwords"]) {
+      const reads = mocks.query.mock.calls.filter(([name, q]) => name === table && q.limit === 1 && q.where.organization_id === "org-a");
+      expect(reads, table).toHaveLength(1);
+      expect(reads[0][1].where.is_enabled).toEqual({ ne: false });
+      if (table !== "docs-locations") expect(reads[0][1].where.archived).toEqual({ ne: true });
+    }
+    expect(mocks.query).toHaveBeenCalledWith("docs-documents", expect.objectContaining({ limit: 8, skip_count: true }));
+  });
+
+  it("makes type links usable while badge counts are outstanding", async () => {
+    let resolveCount!: (value: ReturnType<typeof response>) => void;
+    mocks.query.mockImplementation((table: string) => table === "docs-assets"
+      ? new Promise(resolve => { resolveCount = resolve; })
+      : Promise.resolve(response(table)));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const original = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
+      const link = await screen.findByRole("link", { name: "Endpoints" });
+      expect(link.querySelector(".tabular-nums")).toBeNull();
+      resolveCount(response("docs-assets"));
+      await waitFor(() => expect(link.querySelector(".tabular-nums")).toHaveTextContent("2"));
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: original }); }
   });
 
   it("shows enabled record counts for custom assets like every other entry", async () => {

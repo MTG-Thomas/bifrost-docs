@@ -85,6 +85,7 @@
 a.sh-tile:hover { border-color: var(--sh-tone); transform: translateY(-1px); }
 a.sh-tile:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; }
 .sh-tile__top { display: flex; align-items: center; gap: 8px; color: var(--sh-tone); }
+.sh-tile__brand { flex: 0 0 auto; object-fit: contain; border-radius: 4px; }
 .sh-tile__title { flex: 1 1 auto; color: var(--bf-muted); font-size: 12.5px; font-weight: 600; letter-spacing: .02em; }
 .sh-tile__arrow { color: var(--bf-muted); }
 .sh-tile__value { font-family: var(--bf-font-display); font-size: 22px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; }

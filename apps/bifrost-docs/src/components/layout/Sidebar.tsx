@@ -4,7 +4,7 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import { FileText, Home, KeyRound, MapPin, PanelLeft, PanelLeftClose, Search, X, Globe, ShieldCheck } from "lucide-react";
 import { tables, useWorkflowMutation } from "@/lib/data";
 import { cn } from "@/lib/ds-utils";
-import { enabledRecordWhere, isCatalogKind } from "@/lib/catalog";
+import { coreCountTargets, isCatalogKind } from "@/lib/catalog";
 import { canSeeType, useMyAccess } from "@/lib/docs-settings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,14 +31,6 @@ import { ChevronDown } from "lucide-react";
 
 type SidebarCounts = Record<string, number>;
 
-const CORE_TARGETS = [
-  { key: "passwords", table: "docs-passwords", where: { archived: { ne: true } } },
-  { key: "locations", table: "docs-locations", where: {} },
-  { key: "documents", table: "docs-documents", where: { archived: { ne: true } } },
-  { key: "domains", table: "docs-domains", where: { archived: { ne: true } } },
-  { key: "ssl-certificates", table: "docs-ssl-certificates", where: { archived: { ne: true } } },
-];
-
 function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
   const [counts, setCounts] = useState<SidebarCounts>({});
   const [loading, setLoading] = useState(true);
@@ -58,8 +50,8 @@ function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
-      CORE_TARGETS,
-      { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
+      coreCountTargets(organizationId),
+      undefined,
       { isCurrent: () => active },
     )
       .then((next) => { if (active) { setCounts(next.counts); writeNavSnapshot(viewerId, scope, next.counts); setTableIds(next.tableIds); setTableScope(scope); setSnapshotScope(scope); setLoading(false); } })
@@ -72,7 +64,7 @@ function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
   return { counts, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
-type SidebarAssetType = { id: string; name: string; icon?: string; count: number };
+type SidebarAssetType = { id: string; name: string; icon?: string; count?: number };
 
 /** Asset types plus their enabled record counts, counted the same way as the core entries. */
 function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
@@ -91,6 +83,7 @@ function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
   useEffect(() => {
     let active = true;
     let tableId: string | null = null;
+    let loadedTypes: SidebarAssetType[] = [];
     if (!ready) return;
     setLoading(true); setError("");
     queryAllPages(tables.query as TableQuery, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" }, {
@@ -99,6 +92,13 @@ function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
     }).then(async (rows) => {
       if (!active || rows === null) return;
       const groups = groupGlobalAssetTypes(rows);
+      // Names and links are usable before the individual badge totals arrive.
+      loadedTypes = groups.map(({ id, name, icon }) => ({ id, name, icon }));
+      setTypes(previous => {
+        const badges = new Map(previous.map(item => [item.id, item.count]));
+        return loadedTypes.map(item => ({ ...item, count: badges.get(item.id) }));
+      });
+      setSnapshotScope(scope);
       const counts = await loadAssetTypeCounts(tables.query as TableQuery, groups, organizationId, { isCurrent: () => active });
       if (!active) return;
       setTableIds([...new Set([...(tableId ? [tableId] : []), ...counts.tableIds])]);
@@ -109,7 +109,7 @@ function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
       writeNavSnapshot(viewerId, scope, next);
       setLoading(false);
     }).catch((failure: unknown) => {
-      if (active) { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setTypes(loadedTypes); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => { active = false; };
   }, [organizationId, refresh, scope, ready, viewerId]);
@@ -326,7 +326,7 @@ export function Sidebar({
               {!hasTypesSnapshot ? !isCollapsed && <div className="space-y-2 px-3 py-1" aria-label="Loading asset types">{[0, 1, 2, 3].map(key => <div key={key} className="h-4 rounded bg-[var(--bf-cool)]" style={{ width: `${60 + key * 8}%` }} />)}</div> : null}
               {navigationLayout?.sections.map((section) => {
                 const entries = section.items.map(navigationItem).filter((item): item is NonNullable<typeof item> => item !== null);
-                const total = hasTypesSnapshot && !typesError ? entries.reduce((sum, item) => sum + (item.count ?? 0), 0) : undefined;
+                const total = entries.every(item => item.count !== undefined) ? entries.reduce((sum, item) => sum + (item.count ?? 0), 0) : undefined;
                 return <NavSection key={section.id} title={section.name} isCollapsed={isCollapsed} count={total}>{entries.map((item) => <NavItem key={item.href} {...item} onClick={closeMobileMenu} isCollapsed={isCollapsed} />)}</NavSection>;
               })}
               {navigationLayout?.unsectioned.length ? (

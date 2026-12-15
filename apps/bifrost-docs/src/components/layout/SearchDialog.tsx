@@ -7,12 +7,21 @@ import { Input } from "@/components/ui/input";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { useDocsOrganizations } from "./useDocsOrganizations";
-import { catalogEntry } from "@/lib/catalog";
+import { catalogEntry, CONFIGURATION_ASSET_TYPE_ID } from "@/lib/catalog";
 
 const KINDS = [{ kind: "documents", label: "Documents" }, { kind: "passwords", label: "Passwords" }, { kind: "configurations", label: "Configurations" }, { kind: "locations", label: "Locations" }, { kind: "domains", label: "Domains" }, { kind: "ssl-certificates", label: "SSL certificates" }, { kind: "flexible-assets", label: "Assets" }] as const;
 type SearchKind = typeof KINDS[number]["kind"];
 export type CatalogSearchResult = { id: string; kind: SearchKind; name: string; organizationId: string; preview: string; sourceId: string };
 type Result = CatalogSearchResult;
+const SEARCH_FIELDS: Record<SearchKind, string[]> = {
+  documents: ["name", "content"],
+  configurations: ["name", "integration_card_search", "hostname", "ip_address"],
+  "flexible-assets": ["name", "integration_card_search", "hostname", "ip_address"],
+  locations: ["name", "address_1", "notes"],
+  passwords: ["name", "username"],
+  "ssl-certificates": ["name", "host"],
+  domains: ["name"],
+};
 export const searchSnippet = (value: unknown) => String(value ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
 
 type SearchDialogProps = {
@@ -47,28 +56,39 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
     if (!open || query.trim().length < 2) { setResults([]); setLoading(false); setError(""); return; }
     setLoading(true); setError("");
     const timer = window.setTimeout(async () => {
-      const targets = KINDS.filter((item) => kind === "all" || item.kind === kind);
+      const targets = KINDS.filter((item) => kind === "all" ? item.kind !== "configurations" : item.kind === kind);
       const failures: string[] = [];
       const groups = await Promise.all(targets.map(async (target) => {
         const found = new Map<string, Result>();
-        const fields = target.kind === "documents" ? ["name", "content"] : target.kind === "configurations" ? ["name", "hostname", "ip_address"] : target.kind === "locations" ? ["name", "address_1", "notes"] : target.kind === "passwords" ? ["name", "username"] : target.kind === "ssl-certificates" ? ["name", "host"] : ["name"];
+        const fields = SEARCH_FIELDS[target.kind];
         try {
           for (const field of fields) {
             let offset = 0;
             while (found.size < 8) {
               const entry = catalogEntry(target.kind);
-              const response = await tables.query(entry.table, { where: { ...(scope ? { organization_id: scope } : {}), [field]: { contains: query.trim() } }, limit: 50, offset, order_by: "name", order_dir: "asc" });
+              const where = {
+                ...(scope ? { organization_id: scope } : {}),
+                ...(target.kind === "configurations" ? { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID } : {}),
+                [field]: { contains: query.trim() },
+              };
+              // A field can fill the entire preview. Only overfetch when filtering or
+              // duplicate matches require another page, and never count all matches.
+              const limit = offset === 0 ? 8 : 50;
+              const response = await tables.query(entry.table, { where, limit, offset, skip_count: true, order_by: "name", order_dir: "asc" });
               const rows = response.documents ?? [];
               for (const row of rows) {
                 const data = row.data ?? {};
                 if (organizationScope !== undefined && data.organization_id !== organizationScope) continue;
                 if (row.id === excludedRecord?.id && target.kind === excludedRecord.kind) continue;
                 if (!includeDisabled && (data.is_enabled === false || data.archived === true)) continue;
-                found.set(row.id, { id: row.id, kind: target.kind, name: String(data.name ?? row.id), organizationId: String(data.organization_id ?? scope), sourceId: typeof data.source_id === "string" && data.source_id ? data.source_id : row.id, preview: searchSnippet(target.kind === "documents" ? data.content : target.kind === "passwords" ? data.username : data.notes || data.address_1 || data.hostname) });
+                const cardMatch = typeof data.integration_card_search === "string"
+                  ? data.integration_card_search.split("\n").find(line => line.toLowerCase().includes(query.trim().toLowerCase()))
+                  : undefined;
+                found.set(row.id, { id: row.id, kind: target.kind, name: String(data.name ?? row.id), organizationId: String(data.organization_id ?? scope), sourceId: typeof data.source_id === "string" && data.source_id ? data.source_id : row.id, preview: searchSnippet(target.kind === "documents" ? data.content : target.kind === "passwords" ? data.username : cardMatch || data.notes || data.address_1 || data.hostname) });
                 if (found.size === 8) break;
               }
               offset += rows.length;
-              if (!active || rows.length < 50 || offset >= (response.total ?? offset)) break;
+              if (!active || rows.length < limit) break;
             }
             if (found.size >= 8 || !active) break;
           }
@@ -87,7 +107,10 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
   }
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (kind === "all" || onSelect) {
+    // The browse page filters by name. Open a card-only match directly.
+    const cardOnly = (kind === "flexible-assets" || kind === "configurations") &&
+      results.length > 0 && !results.some(result => result.name.toLowerCase().includes(query.trim().toLowerCase()));
+    if (kind === "all" || onSelect || cardOnly) {
       const first = results[0];
       if (first && !loading) { if (onSelect) { void selectResult(first); return; } navigate(first.organizationId ? `/org/${first.organizationId}/${first.kind}/${first.id}` : `/${first.kind}/${first.id}`); onOpenChange(false); }
       return;
