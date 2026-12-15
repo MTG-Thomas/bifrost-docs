@@ -24,7 +24,7 @@ from functions.migration import (
     _get_run, _hydrate_resource, _included_of_type, _now, _require_migration_operator,
     _update_run,
 )
-from modules import docs_access
+from modules import assets, docs_access
 from modules.itglue_api import ITGlueClient, ITGlueError, _reject_unexpected_html, attributes, scrub_secrets
 from modules.managed_files import complete_signed_upload
 from modules.migration_core import RESOURCE_SPECS, attr, safe_file_name, stable_id
@@ -186,6 +186,7 @@ def _require_idle_migration(run: dict[str, Any]) -> None:
 @tool(name="docs_export_recovery_start", description="Recover failed non-password files through encrypted scoped IT Glue exports.")
 async def docs_export_recovery_start(run_id: str) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     _require_idle_migration(run)
     previous = run.get("recovery") or {}
@@ -204,6 +205,7 @@ async def docs_export_recovery_start(run_id: str) -> dict[str, Any]:
 @tool(name="docs_export_recovery_resume", description="Resume export file recovery from its persisted file checkpoint.")
 async def docs_export_recovery_resume(run_id: str) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     _require_idle_migration(run)
     state = await _reconcile_execution(run_id, dict(run.get("recovery") or {}))
@@ -565,6 +567,7 @@ async def _transfer_member(run_id: str, generation: str, group: dict[str, Any], 
 @workflow(name="docs_export_recovery_step", description="Process one durable source export/file recovery checkpoint without local archive storage.")
 async def docs_export_recovery_step(run_id: str, generation: str) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     state = await _owned_state(run_id, generation)
     if state is None:
         return {"run_id": run_id, "status": "superseded"}

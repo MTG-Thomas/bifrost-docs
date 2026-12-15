@@ -14,7 +14,7 @@ from urllib.parse import urljoin, urlparse
 
 from bifrost import UserError, context, files, integrations, organizations, tables, tool, workflow, workflows
 
-from modules import docs_access
+from modules import assets, docs_access
 from modules.document_metadata import METADATA_FIELDS
 from modules.docs_secrets import encrypt_with, initialize_keyring, load_keyring
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes, resource_id, scrub_secrets
@@ -65,6 +65,28 @@ SECRET_COLUMNS = (
     "secret_nonce",
     "secret_ciphertext",
 )
+
+_RESOURCE_ASSET_KINDS = {
+    "configurations": "configurations",
+    "flexible_assets": "flexible-assets",
+}
+
+
+def _asset_kind(spec: ResourceSpec) -> str | None:
+    """Return the public logical kind for a resource stored in ``docs-assets``."""
+    return _RESOURCE_ASSET_KINDS.get(spec.name)
+
+
+def _asset_row(spec: ResourceSpec, data: dict[str, Any]) -> dict[str, Any]:
+    """Tag shared physical asset rows with their logical kind before writing."""
+    kind = _asset_kind(spec)
+    return assets.asset_fields(kind, data) if kind else data
+
+
+def _matches_asset_kind(spec: ResourceSpec, data: Mapping[str, Any]) -> bool:
+    """Fail closed if a shared-table row belongs to the other asset kind."""
+    kind = _asset_kind(spec)
+    return not kind or assets.matches_kind(kind, dict(data))
 
 
 def _require_no_active_recovery(run: dict[str, Any]) -> None:
@@ -712,6 +734,7 @@ async def docs_migration_start(
 ) -> dict[str, Any]:
     """Create durable run state and dispatch the long-running migration worker."""
     _require_migration_operator()
+    await assets.require_ready()
     if mode not in {"proof", "bulk", "delta", "reconcile"}:
         raise UserError("mode must be proof, bulk, delta, or reconcile")
     selected = list(dict.fromkeys(resource_types or DEFAULT_RESOURCE_TYPES))
@@ -766,6 +789,7 @@ async def docs_migration_resume(
     force: bool = False,
 ) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     _require_no_active_recovery(run)
     if run.get("status") == "completed":
@@ -792,6 +816,7 @@ async def docs_migration_resume(
 )
 async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     _require_no_active_recovery(run)
     if run.get("status") in ACTIVE_STATUSES:
@@ -2116,7 +2141,9 @@ async def _verified_related_target_destination(
     if len(mapped_source_org_ids) != 1 or mapped_source_org_ids[0] != source_org_id:
         return None
     destination = await tables.get(target_spec.table, destination_id)
-    if not _is_source_owned_destination(_data(destination), target_org_id, target_source_id):
+    if not _is_source_owned_destination(
+        _data(destination), target_org_id, target_source_id, spec=target_spec
+    ):
         return None
     return destination_id
 
@@ -2397,7 +2424,11 @@ async def _process_resource(
     source_fingerprint = canonical_source_fingerprint(fingerprint_source)
     destination_data = _data(destination)
     if destination is not None and not _is_source_owned_destination(
-        destination_data, target_org_id, source_id, shared=spec.name == "flexible_asset_types"
+        destination_data,
+        target_org_id,
+        source_id,
+        shared=spec.name == "flexible_asset_types",
+        spec=spec,
     ):
         await _record_skipped_item(
             run_id,
@@ -2564,14 +2595,14 @@ async def _process_resource(
         else:
             hydrated, included, images = prehydrated
         hydrated_fields = await _flexible_asset_fields(target_org_id, hydrated, spec)
-        domain_row = _domain_row(
+        domain_row = _asset_row(spec, _domain_row(
             spec,
             hydrated,
             target_org_id,
             destination_id,
             flexible_asset_fields=hydrated_fields,
             images=images,
-        )
+        ))
         reference = _folder_reference_for_source(spec, hydrated, target_org_id)
         if (
             not domain_row.get("restricted")
@@ -2681,13 +2712,19 @@ async def _flexible_asset_fields(
 
 
 def _is_source_owned_destination(
-    data: Mapping[str, Any], target_org_id: str, source_id: str, *, shared: bool = False
+    data: Mapping[str, Any],
+    target_org_id: str,
+    source_id: str,
+    *,
+    shared: bool = False,
+    spec: ResourceSpec | None = None,
 ) -> bool:
     # Shared asset types belong to no organization: every organization's run owns them.
     return (
         data.get("source_system") == "itglue"
         and (shared or str(data.get("organization_id") or "") == target_org_id)
         and str(data.get("source_id") or "") == source_id
+        and (spec is None or _matches_asset_kind(spec, data))
     )
 
 
@@ -2905,10 +2942,8 @@ async def _delete_owned_resource(
 ) -> None:
     row = await tables.get(spec.table, destination_id)
     data = _data(row)
-    if row is not None and (
-        data.get("source_system") != "itglue"
-        or str(data.get("organization_id")) != target_org_id
-        or str(data.get("source_id")) != source_id
+    if row is not None and not _is_source_owned_destination(
+        data, target_org_id, source_id, spec=spec
     ):
         raise UserError("Refusing to delete a destination record not owned by this IT Glue source")
     while True:
@@ -3024,6 +3059,7 @@ async def _item_counts(run_id: str) -> dict[str, int]:
 async def docs_migration_run(run_id: str) -> dict[str, Any]:
     """Execute or resume a migration. Correctness comes from persisted checkpoints."""
     _require_migration_operator()
+    await assets.require_ready()
     _, run = await _get_run(run_id)
     if run.get("status") == "completed":
         return {"run_id": run_id, "status": "completed", "already_complete": True}
