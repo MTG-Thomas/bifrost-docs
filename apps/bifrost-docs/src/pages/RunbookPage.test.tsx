@@ -101,7 +101,7 @@ describe("Runbook page", () => {
   });
 
   it("opens a runbook in a new tab and resumes a failed one", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => "<p>Sample content</p>" }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => "<html><head></head><body><p>Sample content</p></body></html>" }));
     const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
     const open = vi.spyOn(window, "open").mockImplementation(() => tab as unknown as Window);
     render(<RunbookPage />);
@@ -109,7 +109,10 @@ describe("Runbook page", () => {
     fireEvent.click(within(table).getByRole("button", { name: "Open runbook Alpha" }));
     const preview = await screen.findByTitle("Runbook preview");
     expect(preview).toHaveAttribute("sandbox", "");
-    expect(preview).toHaveAttribute("srcdoc", "<p>Sample content</p>");
+    expect(preview.getAttribute("srcdoc")).toContain("<p>Sample content</p>");
+    const details = within(screen.getByRole("dialog", { name: "Runbook details" }));
+    expect(details.getByText("Alpha").compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(details.getByText("Organization")).toBeVisible();
     expect(open).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     await waitFor(() => expect(tab.location.href).toBe("https://files.example/runbook.html?sig=1"));

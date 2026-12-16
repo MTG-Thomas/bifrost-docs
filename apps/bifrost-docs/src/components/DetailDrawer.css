@@ -28,7 +28,13 @@
 .bds-drawer > .bds-dialog__surface > .bds-dialog__body { flex: 1; padding: 24px 28px 40px; }
 .bds-drawer .docs-page.detail-page { width: 100%; min-width: 0; margin: 0; padding: 0; }
 .bds-drawer .record-sheet__grid { gap: 20px; }
-.bds-drawer .record-sheet__rail { display: grid; gap: 16px; }
+/* The rail already has one full-width divider. Its sections sit side by side. */
+.bds-drawer .record-sheet:not(.is-wide) .record-sheet__rail {
+  margin-top: 4px; padding-top: 18px; gap: 24px;
+}
+.bds-drawer .record-sheet__rail.wiki-doc__support > section {
+  padding: 0; border-top: 0;
+}
 .bds-drawer .record-sheet__header h1 { font-size: 26px; }
 .bds-drawer .wiki-doc__topbar { margin-bottom: 16px; }
 .bds-drawer .wiki-doc__actions { flex-wrap: wrap; }
