@@ -66,14 +66,15 @@ def _clean(kind: str, values: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _audit(org_id: str, event_type: str, record_id: str, kind: str, summary: str, metadata: dict[str, Any]) -> None:
+    actor, actor_name = docs_access.audit_actor(context)
     await tables.insert("docs-audit-events", {
         "organization_id": org_id,
         "event_type": event_type,
         "entity_type": kind,
         "entity_id": record_id,
         "summary": summary,
-        "actor": docs_access._identity()[0] or "workflow",
-        "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
+        "actor": actor or "workflow",
+        "actor_name": actor_name,
         "occurred_at": revisions._now(),
         "metadata": metadata,
     })
