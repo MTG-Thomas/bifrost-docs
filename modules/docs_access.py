@@ -37,25 +37,23 @@ def _identity_of(ctx: Any) -> tuple[str, bool]:
     return str(getattr(ctx, "user_id", "") or ""), bool(getattr(ctx, "is_platform_admin", False))
 
 
-def _field(item: Any, name: str) -> Any:
-    return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
 def audit_actor(ctx: Any = None) -> tuple[str, str | None]:
     """Original caller's ID and display name for audit and revision rows.
 
-    Under Run As, the acting identity must not lend its name to the recorded
-    actor either. If the original caller's name is unavailable, leave it unset
-    rather than storing the Run As name.
+    When the effective identity differs from the original caller, use only
+    the original caller's name if available.
     """
     ctx = context if ctx is None else ctx
     user_id, _ = _identity_of(ctx)
-    if getattr(ctx, "original_user_id", None):
-        name = getattr(ctx, "original_user_name", None)
-    else:
+    if user_id == str(getattr(ctx, "user_id", None) or ""):
         name = getattr(ctx, "name", None) or getattr(ctx, "email", None)
+    else:
+        name = getattr(ctx, "original_user_name", None)
     return user_id, str(name) if name else None
 
 
-
+def _field(item: Any, name: str) -> Any:
+    return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
 
 async def _member_roles(user_id: str, wanted: set[str]) -> set[str]:
     found: set[str] = set()

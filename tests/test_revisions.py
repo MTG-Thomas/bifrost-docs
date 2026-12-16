@@ -106,6 +106,22 @@ def test_asset_kinds_share_the_unified_table_but_keep_logical_history() -> None:
     assert revisions.tracked("flexible-assets")[0] == assets.ASSETS_TABLE
 
 
+@pytest.mark.parametrize(("effective_id", "expected_name"), [("user-1", "Pat"), ("run-as", None)])
+def test_record_audit_and_both_revision_writers_attribute_original_caller(env, effective_id, expected_name):
+    env.ctx.original_user_id = "user-1"
+    env.ctx.user_id = effective_id
+
+    asyncio.run(revision_workflows.docs_update_record("configurations", "cfg-1", {"hostname": "fw-02"}))
+    document = env.store.rows[("docs-documents", "doc-1")]
+    asyncio.run(revisions.record("documents", "doc-1", "org-a", document))
+
+    [audit] = env.store.audits
+    assert (audit["actor"], audit["actor_name"]) == ("user-1", expected_name)
+    assert len(env.revisions.rows) == 2
+    for row in env.revisions.rows.values():
+        assert (row["actor_id"], row["actor_name"]) == ("user-1", expected_name)
+
+
 def test_unchanged_saves_and_unknown_fields_are_rejected_or_skipped(env) -> None:
     assert asyncio.run(revision_workflows.docs_update_record("configurations", "cfg-1", {"hostname": "fw-01"}))["changed"] == []
     assert env.revisions.rows == {}
