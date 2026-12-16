@@ -19,6 +19,13 @@ const fields = [
 ];
 
 describe("flexible asset field helpers", () => {
+  it("distinguishes clearing a relationship from omitting an existing trait", () => {
+    const schema = safeAssetFields([{ key: "site", name: "Site", type: "relationship", options: ["locations"], required: true }]);
+    expect(validateAssetTraits(schema, { site: "" })).toEqual({ site: "Site is required." });
+    expect(safeAssetTraits(schema, { site: "" })).toEqual({ site: null });
+    expect(safeAssetTraits(schema, {})).toEqual({});
+  });
+
   it("keeps safe IT Glue definitions and supplies type-aware defaults", () => {
     expect(safeAssetFields(fields).map((field) => field.key)).toEqual(["host", "enabled", "tier", "section", "portal", "labels", "manual"]);
     expect(assetFieldDefaults(fields, { host: "edge-1" })).toEqual({

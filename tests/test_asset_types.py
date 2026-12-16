@@ -261,3 +261,18 @@ def test_import_rejects_nonportable_or_invalid_field_definitions(monkeypatch, va
         asyncio.run(asset_types.docs_manage_asset_type("import", values=values))
 
     assert not [entry for entry in store.inserts if entry[0] == asset_types.TYPES_TABLE]
+
+
+def test_relationship_definition_requires_one_target_and_keeps_local_ids_out_of_imports():
+    values = _portable_values()
+    field = values["fields"][0]
+    field.update(type="relationship", default_value=None, options=["locations"])
+    assert asset_types._portable_values(values, importing=True)["fields"] == [field]
+    field["options"] = ["flexible-assets:router"]
+    assert asset_types._portable_values(values)["fields"] == [field]
+    with pytest.raises(asset_types.UserError):
+        asset_types._portable_values(values, importing=True)
+    for invalid in [[], ["locations", "documents"], ["unknown"]]:
+        field["options"] = invalid
+        with pytest.raises(asset_types.UserError):
+            asset_types._portable_values(values)

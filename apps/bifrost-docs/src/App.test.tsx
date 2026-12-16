@@ -109,6 +109,22 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.index.mockReset().mockImplementation(async (values: { organization_id: string }) => ({ organization_id: values.organization_id, folders: [], documents: [] }));
   });
 
+  it("resolves inline references under the document scope and deduplicates related items", async () => {
+    const chip = '<span data-docs-record="locations:site">Old name</span>';
+    const content = `<p>${chip} and ${chip} <span data-docs-record="locations:foreign">Hidden</span></p>`;
+    mocks.get.mockImplementation(async (table: string, id: string) => table === "docs-documents"
+      ? { ...draft, data: { ...draft.data, content } }
+      : { id, data: { organization_id: id === "site" ? "org-1" : "org-2", name: id === "site" ? "New office" : "Foreign office" } });
+    renderApp("/org/org-1/documents/document-1");
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "New office" })).toHaveLength(3));
+    expect(screen.queryByText("Old name")).toBeNull();
+    expect(screen.queryByText("Foreign office")).toBeNull();
+    expect(screen.getAllByText("Record unavailable")).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole("button", { name: "New office" })[0]);
+    expect(await screen.findByRole("link", { name: "Open record" })).toHaveAttribute("href", "/org/org-1/locations/site");
+    expect(mocks.insert).not.toHaveBeenCalled();
+  });
+
   it.each(["/personal", "/personal/profile", "/admin", "/admin/users"])("keeps the original settings redirect for %s", async path => {
     mocks.viewer = { is_superuser: true, roles: [] };
     renderApp(path);

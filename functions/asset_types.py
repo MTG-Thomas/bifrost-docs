@@ -16,6 +16,7 @@ from bifrost import UserError, context, tables, workflow
 from modules import assets, docs_access
 from modules import record_journal as journal
 from modules.migration_core import shared_asset_type_id, stable_id
+from modules.record_references import TARGETS
 
 TYPES_TABLE = "docs-flexible-asset-types"
 ASSETS_TABLE = assets.ASSETS_TABLE
@@ -33,7 +34,7 @@ _MAX_FIELD_NAME = 240
 _MAX_FIELD_KEY = 128
 _MAX_OPTION = 500
 _MAX_DEFAULT = 2_000
-_NATIVE_FIELD_TYPES = frozenset({"text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload"})
+_NATIVE_FIELD_TYPES = frozenset({"text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"})
 _PORTABLE_FIELD_KEYS = frozenset({"key", "name", "type", "required", "show_in_list", "default_value", "options"})
 _KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -75,7 +76,7 @@ def _text(value: Any, label: str, maximum: int, *, required: bool = True) -> str
     return normalized
 
 
-def _portable_values(values: Any) -> dict[str, Any]:
+def _portable_values(values: Any, *, importing: bool = False) -> dict[str, Any]:
     """Validate the stable native definition accepted by create and import."""
     if not isinstance(values, dict) or set(values) != {"name", "icon", "active", "fields"}:
         raise UserError("values must contain only name, icon, active, and fields")
@@ -118,7 +119,14 @@ def _portable_values(values: Any) -> dict[str, Any]:
         if isinstance(default, str) and len(default) > _MAX_DEFAULT:
             raise UserError(f"{label}.default_value must be at most {_MAX_DEFAULT} characters")
         options = raw_field["options"]
-        if field_type == "select":
+        if field_type == "relationship":
+            if not isinstance(options, list) or len(options) != 1 or not isinstance(options[0], str):
+                raise UserError(f"{label} needs one relationship target")
+            target = options[0]
+            if target not in TARGETS and (importing or not re.fullmatch(r"flexible-assets:[a-zA-Z0-9_-]{1,128}", target)):
+                raise UserError(f"{label} has an invalid relationship target")
+            safe_options = options
+        elif field_type == "select":
             if not isinstance(options, list) or not options:
                 raise UserError(f"{label}.options must contain one or more choices for a select field")
             safe_options: list[str] = []
@@ -136,7 +144,7 @@ def _portable_values(values: Any) -> dict[str, Any]:
             if options is not None:
                 raise UserError(f"{label}.options is allowed only for select fields")
             safe_options = None
-        if field_type in {"header", "upload"} and default is not None:
+        if field_type in {"header", "upload", "relationship"} and default is not None:
             raise UserError(f"{label}.default_value is not supported for {field_type} fields")
         if field_type == "checkbox" and default is not None and default.casefold() not in {"true", "false"}:
             raise UserError(f"{label}.default_value must be true, false, or null for a checkbox field")
@@ -294,7 +302,7 @@ async def docs_manage_asset_type(
                 return {"type_id": row_id}
 
         if action in {"create", "import"}:
-            payload = _portable_values(values)
+            payload = _portable_values(values, importing=action == "import")
             existing = await tables.get(TYPES_TABLE, row_id)
             if existing is not None:
                 raise UserError("This creation request already completed. Refresh before creating another asset type.")

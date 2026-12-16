@@ -153,6 +153,7 @@ function CustomAssetTypesSection() {
         {creating && <BfAlert tone="info" title="Shared definition">{editing.notice ?? "Saving creates a new shared definition for every organization. It does not change existing assets or template files."}</BfAlert>}
         <AssetTypeEditor
           initial={initial}
+          assetTargets={types.map(type => ({ value: `flexible-assets:${type.id}`, label: `Asset · ${type.name}` }))}
           saving={saving || manageAssetType.loading}
           sourceMapped={!creating && editing.source_system === "itglue"}
           fieldTemplates={creating ? { items: fieldTemplates, loading, error: loadError, onRetry: () => void load() } : undefined}

@@ -1,7 +1,8 @@
 import { BfTextField, BfTextarea } from "./bifrost/BfField";
+import { RelationshipField } from "./RelationshipField";
 import { BfSelect } from "./bifrost/BfSelect";
 
-export type AssetFieldType = "text" | "textbox" | "number" | "date" | "checkbox" | "select" | "header" | "url" | "tag" | "upload";
+export type AssetFieldType = "relationship" | "text" | "textbox" | "number" | "date" | "checkbox" | "select" | "header" | "url" | "tag" | "upload";
 
 export type AssetField = {
   key: string;
@@ -18,7 +19,7 @@ export type AssetField = {
 type RawAssetField = Record<string, unknown>;
 type AssetTraits = Record<string, unknown>;
 
-const safeTypes = new Set<AssetFieldType>(["text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload"]);
+const safeTypes = new Set<AssetFieldType>(["text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"]);
 const protectedTypes = new Set(["password", "totp"]);
 
 function optionValues(value: unknown): Array<{ label: string; value: string }> {
@@ -152,6 +153,8 @@ export function safeAssetTraits(fields: AssetField[], traits: AssetTraits, rawFi
   return Object.fromEntries(Object.entries(traits).flatMap(([key, value]) => {
     const field = fieldByKey.get(key);
     if (protectedKeys.has(key) || field?.type === "header" || value === undefined) return [];
+    // A missing key means "keep the existing value" to the record workflow.
+    if (field?.type === "relationship" && !value) return [[key, null]];
     if (field?.editable && (value === "" || value === null)) return [];
     return [[key, value]];
   }));
@@ -179,11 +182,12 @@ export function displayAssetValue(field: Pick<AssetField, "type">, value: unknow
   return String(value).slice(0, 100);
 }
 
-export function AssetFields({ fields, values, errors = {}, onChange }: { fields: AssetField[]; values: AssetTraits; errors?: Record<string, string>; onChange: (key: string, value: unknown) => void }) {
+export function AssetFields({ fields, values, errors = {}, onChange, organizationId }: { organizationId: string; fields: AssetField[]; values: AssetTraits; errors?: Record<string, string>; onChange: (key: string, value: unknown) => void }) {
   return <div className="editor-grid">
     {fields.map((field) => {
       const label = `${field.name}${field.required ? " *" : ""}`;
       const value = values[field.key];
+      if (field.type === "relationship") return <RelationshipField key={field.key} label={label} target={field.options[0]?.value} organizationId={organizationId} value={value} error={errors[field.key]} onChange={next => onChange(field.key, next)} />;
       if (field.type === "header") return <div key={field.key} className="col-span-full border-b border-[var(--bf-line)] pb-2 pt-3"><h3 className="text-sm font-semibold text-muted-foreground">{field.name}</h3></div>;
       if (field.type === "upload") return <div key={field.key} className="bds-field"><span className="bds-field__label">{label}</span><output className="text-sm">{displayAssetValue(field, value)}</output><small>Upload references are managed with attachments.</small></div>;
       if (field.type === "textbox" && value && typeof value === "object") {

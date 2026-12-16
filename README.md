@@ -63,6 +63,20 @@ syncing until you cut over.
   including streamed attachments and images, encrypted password values, and OTP-seed import.
   An optional switch shows "Open in IT Glue" links until cutover.
 
+## Linking records
+
+In Settings → Asset types, add a **Relationship** field and choose its target
+type. You can narrow Assets to a particular asset type. A required field needs a
+selection on the next save, including when editing an older asset. Definitions
+that reference a specific local asset type cannot be exported as portable JSON.
+
+Choose **@ Insert record** in the document toolbar to search the current
+organization. Select a chip while reading to preview the record and open it.
+Related items lists each referenced record once, even when it appears several
+times. Removing the last mention leaves any separately added link in place.
+Names follow the current record. Deleted or inaccessible targets appear as
+**Record unavailable**. A document supports up to 100 distinct linked records.
+
 ## Access model
 
 Install the Solution globally. The provider organization's users work across every customer;

@@ -86,7 +86,7 @@ export function normalizeDocumentHtml(root: DocumentFragment | HTMLElement, titl
   root.querySelectorAll("[face],[size],[color]").forEach(element => { if (element.tagName !== "HR") { element.removeAttribute("face"); element.removeAttribute("size"); element.removeAttribute("color"); } });
   root.querySelectorAll("[bgcolor]").forEach(element => { if (/^(#fff(fff)?|white)$/i.test(element.getAttribute("bgcolor") ?? "")) element.removeAttribute("bgcolor"); });
   root.querySelectorAll("[class^='Mso'],[class*=' Mso']").forEach(element => element.removeAttribute("class"));
-  root.querySelectorAll("span:not([class]):not([style]):not([id])").forEach(unwrap);
+  root.querySelectorAll("span:not([class]):not([style]):not([id]):not([data-docs-record])").forEach(unwrap);
 
   // A body that opens by repeating the document title reads as a double title.
   const wanted = normalizeText(title);

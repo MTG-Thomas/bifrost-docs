@@ -1,3 +1,4 @@
+import { targetOptions } from "@/lib/recordReferences";
 import type { AssetFieldType, AssetTypeField, AssetTypeValues } from "./AssetTypeEditor";
 
 export const ASSET_TYPE_TEMPLATE_SCHEMA_VERSION = 1;
@@ -10,7 +11,7 @@ const maxFieldNameLength = 240;
 const maxOptionLength = 500;
 const maxDefaultLength = 2_000;
 
-const portableFieldTypes: AssetFieldType[] = ["text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload"];
+const portableFieldTypes: AssetFieldType[] = ["text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"];
 const rootProperties = new Set(["schema_version", "name", "icon", "fields"]);
 const fieldProperties = new Set(["key", "name", "type", "required", "show_in_list", "default_value", "options"]);
 
@@ -97,11 +98,15 @@ function parseField(raw: unknown, index: number, errors: string[]): PortableAsse
       }
     });
   }
-  if (type === "select") {
+  if (type === "relationship") {
+    if (options?.length !== 1 || !targetOptions.some(item => item.value === options[0])) {
+      errors.push(`${path} needs a portable target. Relationships to a specific local asset type cannot be shared across installations.`);
+    }
+  } else if (type === "select") {
     if (!Array.isArray(options) || options.length === 0) errors.push(`${path}.options must contain at least one dropdown choice.`);
     if (typeof defaultValue === "string" && !options?.includes(defaultValue)) errors.push(`${path}.default_value must match one of the dropdown choices.`);
   } else if (options !== null) errors.push(`${path}.options must be null unless the type is select.`);
-  if ((type === "header" || type === "upload") && defaultValue !== null) errors.push(`${path}.default_value must be null for ${type} fields.`);
+  if ((type === "header" || type === "upload" || type === "relationship") && defaultValue !== null) errors.push(`${path}.default_value must be null for ${type} fields.`);
   if (type === "checkbox" && typeof defaultValue === "string" && !["true", "false"].includes(defaultValue.toLocaleLowerCase())) errors.push(`${path}.default_value must be true, false, or null for checkbox fields.`);
   if (type === "number" && typeof defaultValue === "string" && (!defaultValue.trim() || !Number.isFinite(Number(defaultValue)))) errors.push(`${path}.default_value must be a finite number or null for number fields.`);
   if (!key || !name || !type || typeof raw.required !== "boolean" || typeof raw.show_in_list !== "boolean" || (defaultValue !== null && typeof defaultValue !== "string") || options === undefined) return undefined;
