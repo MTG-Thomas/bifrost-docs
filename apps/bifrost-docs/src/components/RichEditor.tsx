@@ -330,6 +330,7 @@ export function RichEditor({
 }) {
   const labelId = useId();
   const [htmlTools] = useState(() => authoredHtml ? createAuthoredHtml() : null);
+  const [htmlLoadFailed, setHtmlLoadFailed] = useState(false);
   const [sourceMode, setSourceMode] = useState<"paste" | "code" | null>(null);
   const previewMap = useRef(new Map<string, string>());
   const objectUrls = useRef(new Set<string>());
@@ -434,7 +435,7 @@ export function RichEditor({
           transientPasteSources.current.delete(preview);
           rememberPreview(src, preview);
           if (/^data:image/i.test(image.source)) embedded.push(file);
-          onChange(serializedManagedImageHtml(activeEditor.getHTML(), previewMap.current, transientPasteSources.current));
+          if (activeEditor.isEditable) onChange(serializedManagedImageHtml(activeEditor.getHTML(), previewMap.current, transientPasteSources.current));
         } catch (uploadError) {
           // Keep the failed image at its original position, but omit its local
           // placeholder/preview from serialized content and show the alert.
@@ -465,12 +466,18 @@ export function RichEditor({
       ],
       content: htmlTools ? "" : editorHtmlForManagedImages(value, previewMap.current),
       onBeforeCreate: ({ editor: active }) => {
-        if (htmlTools) active.options.content = htmlTools.parse(active, value, imageSource).toJSON();
+        if (!htmlTools) return;
+        const content = htmlTools.parse(active, value, imageSource);
+        if (content) active.options.content = content.toJSON();
+        else {
+          active.options.editable = false;
+          setHtmlLoadFailed(true);
+        }
       },
       editable: true,
       immediatelyRender: false,
       onUpdate: ({ editor: updated }) => {
-        if (!suppressUpdate.current) onChange(serializedManagedImageHtml(updated.getHTML(), previewMap.current, transientPasteSources.current));
+        if (updated.isEditable && !suppressUpdate.current) onChange(serializedManagedImageHtml(updated.getHTML(), previewMap.current, transientPasteSources.current));
       },
       editorProps: {
         attributes: { "aria-label": label },
@@ -501,10 +508,20 @@ export function RichEditor({
       for (const reference of [...previewMap.current.keys()]) releasePreview(reference);
       previousOrganizationId.current = organizationId;
     }
-    if (serializedManagedImageHtml(editor.getHTML(), previewMap.current, transientPasteSources.current) !== value && !editor.isFocused) {
+    if (!editor.isFocused && (!editor.isEditable || serializedManagedImageHtml(editor.getHTML(), previewMap.current, transientPasteSources.current) !== value)) {
+      const content = parseHtml(editor, value);
+      if (content === null) {
+        editor.setEditable(false, false);
+        setHtmlLoadFailed(true);
+        return;
+      }
       suppressUpdate.current = true;
-      editor.chain().setMeta("addToHistory", false).setContent(parseHtml(editor, value), { emitUpdate: false }).run();
+      editor.chain().setMeta("addToHistory", false).setContent(content, { emitUpdate: false }).run();
       suppressUpdate.current = false;
+      if (!editor.isEditable) {
+        editor.setEditable(true, false);
+        setHtmlLoadFailed(false);
+      }
     }
     const currentReferences = managedImageReferences(value);
     for (const reference of [...previewMap.current.keys()]) {
@@ -513,7 +530,7 @@ export function RichEditor({
   }, [editor, organizationId, value]);
 
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || !editor.isEditable) return;
     const version = hydrationVersion.current + 1;
     hydrationVersion.current = version;
     let active = true;
@@ -588,6 +605,7 @@ export function RichEditor({
   }, []);
 
   if (!editor) return null;
+  if (htmlLoadFailed) return <p role="alert">Could not open the document for editing. The original content has been preserved.</p>;
   return (
     <div className="rich-editor">
       <span className="rich-editor-label" id={labelId}>
@@ -601,8 +619,14 @@ export function RichEditor({
         mode={sourceMode}
         getSource={() => serializedManagedImageHtml(editor.getHTML(), previewMap.current, transientPasteSources.current)}
         renderPreview={(html) => htmlTools.preview(editor, html)}
-        onInsert={(html) => editor.commands.insertContent(htmlTools.parse(editor, html, imageSource).content.toJSON() ?? [])}
-        onReplace={(html) => editor.commands.setContent(parseHtml(editor, html))}
+        onInsert={(html) => {
+          const content = htmlTools.parse(editor, html, imageSource);
+          return content !== null && editor.commands.insertContent(content.content.toJSON() ?? []);
+        }}
+        onReplace={(html) => {
+          const content = htmlTools.parse(editor, html, imageSource);
+          return content !== null && editor.commands.setContent(content);
+        }}
         onClose={() => { setSourceMode(null); onHtmlOpenChange?.(false); editor.commands.focus(); }}
       />}
       <div hidden={Boolean(sourceMode)}><EditorOrganization.Provider value={organizationId ?? ""}><EditorContent editor={editor} aria-labelledby={labelId} /></EditorOrganization.Provider></div>
