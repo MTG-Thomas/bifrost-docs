@@ -1,4 +1,6 @@
 import "@testing-library/jest-dom/vitest";
+import { EditorView } from "@codemirror/view";
+import DOMPurify from "dompurify";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +26,7 @@ if (!Range.prototype.getClientRects) {
 }
 
 describe("RichEditor", () => {
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   beforeEach(() => {
     managedImageMocks.get.mockReset();
@@ -112,6 +114,42 @@ describe("RichEditor", () => {
     const reader = render(<RichContent authoredHtml html={saved} organizationId="org" />);
     await waitFor(() => expect(reader.container.querySelector(".rich-content div[style]")).toHaveStyle({ paddingTop: "16px" }));
     expect(reader.container.querySelector("td span")).toHaveStyle({ borderRadius: "6px" });
+  });
+
+  it("blocks editing when saved HTML cannot be parsed and recovers when a readable document opens", async () => {
+    const sanitize = vi.spyOn(DOMPurify, "sanitize").mockImplementation(() => { throw new Error("Parser failed"); });
+    const onChange = vi.fn();
+    const view = render(<RichEditor authoredHtml label="Content" value="<p>Original</p>" onChange={onChange} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The original content has been preserved");
+    expect(view.container.querySelector('[contenteditable="true"]')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+
+    sanitize.mockRestore();
+    view.rerender(<RichEditor authoredHtml label="Content" value="<p>Readable document</p>" onChange={onChange} />);
+    expect(await screen.findByText("Readable document")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps rejected replacement HTML open without updating the document", async () => {
+    const onChange = vi.fn();
+    const view = render(<RichEditor authoredHtml label="Content" value="<p>Original</p>" onChange={onChange} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Code view" }));
+    const source = EditorView.findFromDOM(screen.getByLabelText("Document HTML").closest(".cm-editor")!)!;
+    const fragmentPurifier: { sanitize(html: string, config: { RETURN_DOM_FRAGMENT: true }): DocumentFragment | null } = DOMPurify;
+    const sanitize = vi.spyOn(fragmentPurifier, "sanitize").mockReturnValue(null);
+    act(() => source.dispatch({ changes: { from: 0, to: source.state.doc.length, insert: "<p>Replacement</p>" } }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Your document has been preserved");
+    expect(screen.getByLabelText("Document HTML")).toBeInTheDocument();
+    expect(source.state.doc.toString()).toBe("<p>Replacement</p>");
+    expect(onChange).not.toHaveBeenCalled();
+
+    sanitize.mockRestore();
+    fireEvent.click(screen.getByText("Cancel", { selector: "button" }));
+    expect(view.container.querySelector(".ProseMirror")).toHaveTextContent("Original");
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("renders the toolbar and initial content", async () => {

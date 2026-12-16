@@ -197,6 +197,23 @@ def test_restricted_rows_only_for_docs_administrators(env, docs_roles):
     assert "Onboarding" in reader_html
 
 
+@pytest.mark.parametrize(("effective_id", "expected_name"), [("user-1", "Pat"), ("run-as", None)])
+def test_runbook_requester_attribution(env, monkeypatch, effective_id, expected_name):
+    monkeypatch.setattr(exports.context, "original_user_id", "user-1", raising=False)
+    monkeypatch.setattr(exports.context, "user_id", effective_id)
+
+    runbook_id, html = _generate(env)
+
+    row = env.tables.rows["docs-exports"][runbook_id]
+    assert (row["requested_by"], row["requested_by_name"]) == ("user-1", expected_name)
+    [event] = env.tables.audit("runbook.requested")
+    assert (event["actor"], event["actor_name"]) == ("user-1", expected_name)
+    if expected_name is None:
+        assert "Requested by" not in html
+    else:
+        assert f"Requested by {expected_name}" in html
+
+
 def test_restricted_image_is_not_embedded_for_non_admins(env, docs_roles):
     env.tables.rows["docs-attachments"]["att-1"]["restricted"] = True
     docs_roles.members = {"role-admin": set(), "role-editor": {"user-1"}, "role-reader": set()}

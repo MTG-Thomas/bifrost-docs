@@ -37,9 +37,23 @@ def _identity_of(ctx: Any) -> tuple[str, bool]:
     return str(getattr(ctx, "user_id", "") or ""), bool(getattr(ctx, "is_platform_admin", False))
 
 
+def audit_actor(ctx: Any = None) -> tuple[str, str | None]:
+    """Original caller's ID and display name for audit and revision rows.
+
+    When the effective identity differs from the original caller, use only
+    the original caller's name if available.
+    """
+    ctx = context if ctx is None else ctx
+    user_id, _ = _identity_of(ctx)
+    if user_id == str(getattr(ctx, "user_id", None) or ""):
+        name = getattr(ctx, "name", None) or getattr(ctx, "email", None)
+    else:
+        name = getattr(ctx, "original_user_name", None)
+    return user_id, str(name) if name else None
+
+
 def _field(item: Any, name: str) -> Any:
     return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
-
 
 async def _member_roles(user_id: str, wanted: set[str]) -> set[str]:
     found: set[str] = set()
