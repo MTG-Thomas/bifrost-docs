@@ -249,7 +249,7 @@ export function RunbookPage() {
         emptyState={{ title: "No runbooks yet", description: "Generate one above. Finished runbooks stay here until they expire or you delete them." }}
       />
     </div>
-    {selectedJob && <JobDrawer key={selectedJob.id} job={selectedJob} columns={columns} close={() => setSelectedId("")} title={organizationLabel(selectedJob)}
+    {selectedJob && <JobDrawer key={selectedJob.id} job={selectedJob} columns={columns} close={() => setSelectedId("")} title="Runbook details"
       headerActions={selectedJob.downloadable && <button type="button" aria-label="Open in new tab" title="Open in new tab" disabled={Boolean(busy)} onClick={() => void act(selectedJob, "open")}><ExternalLink size={16} /></button>}>
       {selectedJob.downloadable && <RunbookPreview load={() => download.mutate({ export_id: selectedJob.id })} />}
     </JobDrawer>}
