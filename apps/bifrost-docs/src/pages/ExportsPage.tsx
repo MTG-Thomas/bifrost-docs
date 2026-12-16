@@ -1,3 +1,4 @@
+import { JobDrawer } from "@/components/JobDrawer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Play, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { useWorkflowMutation } from "@/lib/data";
@@ -97,6 +98,7 @@ export function ExportsPage() {
   const [kinds, setKinds] = useState<ExportKind[]>(ALL_KINDS);
   const [includePasswords, setIncludePasswords] = useState(false);
   const [retentionDays, setRetentionDays] = useState(String(RETENTION_DEFAULT_DAYS));
+  const [selectedId, setSelectedId] = useState("");
   const [jobs, setJobs] = useState<ExportJob[]>([]);
   const [canIncludePasswords, setCanIncludePasswords] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -121,6 +123,7 @@ export function ExportsPage() {
     }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
+  const selected = jobs.find(job => job.id === selectedId);
   const active = jobs.some((job) => ACTIVE.has(job.status));
   useEffect(() => {
     if (!active) return;
@@ -212,11 +215,12 @@ export function ExportsPage() {
       {notice && <BfAlert tone="success" title="Export started">{notice}</BfAlert>}
       {error && <BfAlert tone="danger" title="Export action failed">{error}</BfAlert>}
       <BfDataTable<ExportJob>
-        rows={jobs} columns={columns} getRowId={(job) => job.id} ariaLabel="Exports" caption="Past exports" loading={loading}
+        rows={jobs} onRowActivate={job => setSelectedId(job.id)} columns={columns} getRowId={(job) => job.id} ariaLabel="Exports" caption="Past exports" loading={loading}
         toolbar={<div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Past exports</h2><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void refresh()}>Refresh</BfButton></div>}
         emptyState={{ title: "No exports yet", description: "Start an export above. Completed zips stay here until they expire or you delete them." }}
       />
     </div>
+    {selected && <JobDrawer job={selected} columns={columns} close={() => setSelectedId("")} title="Export details" />}
     <BfDialog open={confirmStart} onOpenChange={setConfirmStart} title="Start this export?"
       description="Every export and download is recorded in the audit trail."
       footer={<><BfButton variant="secondary" onClick={() => setConfirmStart(false)}>Cancel</BfButton><BfButton icon={<Play size={15} />} disabled={busy === "start"} onClick={() => void startExport()}>Start export</BfButton></>}>

@@ -124,7 +124,7 @@ export function StaffAccessSettings() {
     />
     {saved && <p role="status" className="access-settings__saved"><Check size={14} aria-hidden="true" />{saved}</p>}
     <RoleMatrix audience="Provider" />
-    {editing && <BfDialog open onOpenChange={next => { if (!next && !setAccess.loading) setEditing(null); }} title={`Access for ${editing.name}`} description={`${roleLabel(editing)} · leave a switch off for full access in that dimension.`}
+    {editing && <BfDialog drawer open onOpenChange={next => { if (!next && !setAccess.loading) setEditing(null); }} title={`Access for ${editing.name}`} description={`${roleLabel(editing)} · leave a switch off for full access in that dimension.`}
       footer={<><BfButton variant="secondary" disabled={setAccess.loading} onClick={() => setEditing(null)}>Cancel</BfButton><BfButton disabled={setAccess.loading} icon={setAccess.loading ? <Loader2 className="spin" size={14} /> : undefined} onClick={() => void save()}>Save</BfButton></>}>
       <div className="staff-dialog">
         <BfSwitch checked={draft.limitTypes} onChange={limitTypes => setDraft({ ...draft, limitTypes })} label="Limit record types" description={draft.limitTypes ? "Only the types checked below." : "All record types."} />

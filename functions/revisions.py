@@ -8,6 +8,7 @@ from bifrost import UserError, context, tables, workflow
 
 from modules import assets, docs_access, revisions
 from functions import record_writes
+from modules.record_references import validate_document_references
 from modules.asset_traits import public_trait_keys
 from modules.document_metadata import METADATA_FIELDS, normalize as normalize_document_metadata
 
@@ -89,6 +90,8 @@ async def docs_update_record(kind: str, record_id: str, values: dict[str, Any]) 
         result = await record_writes._write(kind, org_id, row_id, values)
         return {"record_id": row_id, "changed": result["changed"]}
     changes = _clean(kind, dict(values or {}))
+    if kind in {"locations", "domains", "ssl-certificates"} and isinstance(changes.get("notes"), str) and changes["notes"] != data.get("notes"):
+        await validate_document_references(org_id, changes["notes"], str(data.get("notes") or ""))
     changed = revisions.changed_fields(kind, data, {**data, **changes})
     if not changed:
         return {"record_id": row_id, "changed": []}

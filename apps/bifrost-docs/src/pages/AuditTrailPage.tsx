@@ -1,6 +1,7 @@
+import { BfDialog } from "@/components/bifrost/BfDialog";
 import { useEffect, useState } from "react";
 import { tables } from "@/lib/data";
-import { Bot, ChevronDown, User, Workflow } from "lucide-react";
+import { Bot, User, Workflow } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { CatalogToolbar } from "@/components/CatalogToolbar";
@@ -103,7 +104,7 @@ function organizationLabel(row: Row, names: Record<string, string>): string {
   return name && name !== id ? name : "Organization unavailable";
 }
 
-function AuditActivity({ row, organizationName }: { row: Row; organizationName?: string }) {
+function AuditActivity({ row, organizationName, expanded }: { expanded?: boolean; row: Row; organizationName?: string }) {
   const actor = actorPresentation(row);
   const summary = asText(row.summary, "");
   const metadata = (row.metadata ?? {}) as Record<string, unknown>;
@@ -111,21 +112,20 @@ function AuditActivity({ row, organizationName }: { row: Row; organizationName?:
   const fields = Array.isArray(metadata.fields) ? metadata.fields.filter(field => typeof field === "string").join(", ") : "";
   const normalize = (value: string) => value.replace(/[._\s-]+/g, " ").trim().toLowerCase();
   const usefulSummary = summary && normalize(summary) !== normalize(asText(row.event_type)) && normalize(summary) !== normalize(eventLabel(row));
-  return <details className="audit-event">
-    <summary aria-label={`Details for ${eventLabel(row)}, ${actor.label}, ${timeLabel(row.occurred_at)}${organizationName ? `, ${organizationName}` : ""}`}>
+  return <>
       <span className="audit-event__content">
         <BfChip tone={eventTone(row)}>{eventLabel(row)}</BfChip>
         {usefulSummary && <span className="audit-event__summary">{summary}</span>}
         <span className="audit-event__mobile-meta">{organizationName && <span>{organizationName}</span>}<span>{actor.label}</span><time dateTime={asText(row.occurred_at, "")}>{timeLabel(row.occurred_at)}</time></span>
       </span>
-      <ChevronDown size={16} aria-hidden="true" />
-    </summary>
-    <dl className="audit-event__details">
+    {expanded &&     <dl className="audit-event__details">
+      <div><dt>Actor</dt><dd>{actor.label}</dd></div>
+      <div><dt>When</dt><dd>{timeLabel(row.occurred_at)}</dd></div>
       {source && <div><dt>Source</dt><dd>{source}</dd></div>}
       {fields && <div><dt>Fields</dt><dd>{fields}</dd></div>}
       {[["Record type", relatedRecordEntry(row.entity_type)?.singular ?? humanizeCode(row.entity_type)], ["Event code", row.event_type], ["Record ID", row.entity_id], ["Actor ID", row.actor], ["Event ID", row.id], ["Organization ID", row.organization_id]].map(([label, value]) => <div key={asText(label)}><dt>{asText(label)}</dt><dd>{asText(value)}</dd></div>)}
-    </dl>
-  </details>;
+    </dl>}
+  </>;
 }
 
 export function AuditTrailPage({ global = false }: { global?: boolean }) {
@@ -187,6 +187,8 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
   }, [page, scope, search, refresh, scopeKey, auditReady, scopeLoading, sort]);
   useTableInvalidation(auditReady && tableScope === scopeKey ? tableId : null, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
 
+  const [selectedId, setSelectedId] = useState("");
+  const selected = auditReady && !state.error && state.rows.find(row => row.id === selectedId);
   return (
     <div className="docs-page docs-page--table">
       <section className="page-heading">
@@ -195,11 +197,15 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
           <p>Migration runs, documentation changes, and attachment activity.</p>
         </div>
       </section>
+      {selected && <BfDialog drawer open title="Event details" onOpenChange={open => { if (!open) setSelectedId(""); }}>
+        <AuditActivity expanded row={selected} />
+      </BfDialog>}
       <CatalogToolbar label="Filter events" value={search} onValueChange={value => { setSearch(value); setPage(1); }} placeholder="Search event types…" onRefresh={() => setRefresh(value => value + 1)} refreshing={state.loading} />
       {scopeError || state.error ? (
         <BfAlert tone="danger" title="Audit trail could not load">{scopeError || state.error?.message}<BfButton variant="secondary" onClick={() => scopeError ? retryScope() : setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>
       ) : (
         <div className="docs-table-region"><BfDataTable
+          onRowActivate={row => setSelectedId(row.id)}
           rows={auditReady ? state.rows : []}
           columns={columns}
           getRowId={(row) => row.id}

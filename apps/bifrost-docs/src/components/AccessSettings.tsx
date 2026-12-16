@@ -223,7 +223,7 @@ function OrganizationAccessDialog({ org, defaultTypes, assetTypes, assetNames, o
     } catch (failure) { setError(errorText(failure)); }
   }
 
-  return <BfDialog open onOpenChange={next => { if (!next && !busy) onClose(); }} title={`Access for ${org.name}`} description="Record types everyone in this organization sees, plus additional access for individual people."
+  return <BfDialog drawer open onOpenChange={next => { if (!next && !busy) onClose(); }} title={`Access for ${org.name}`} description="Record types everyone in this organization sees, plus additional access for individual people."
     footer={<><BfButton variant="secondary" disabled={busy} onClick={onClose}>Cancel</BfButton><BfButton disabled={busy} icon={busy ? <Loader2 className="spin" size={14} /> : undefined} onClick={() => void save()}>Save</BfButton></>}>
     <div className="staff-dialog">
       <BfSwitch checked={followDefault} onChange={next => { setFollowDefault(next); if (!next && org.mode === "default") setTypes(new Set(defaultTypes)); }} label="Use the customer default" description={followDefault ? typeSummary(defaultTypes, assetNames) : "Choose this organization's record types below."} />

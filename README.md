@@ -70,8 +70,16 @@ type. You can narrow Assets to a particular asset type. A required field needs a
 selection on the next save, including when editing an older asset. Definitions
 that reference a specific local asset type cannot be exported as portable JSON.
 
-Choose **@ Insert record** in the document toolbar to search the current
-organization. Select a chip while reading to preview the record and open it.
+Choose **Rich text** for formatted asset fields. In an existing text area or a
+location, domain or certificate’s Notes field, choose **Use rich text** to
+enable formatting. Choose **@ Insert record** in a document or rich text toolbar
+to search the current organization. Select a chip to preview the record and
+choose **Expand document** or **Open record** to read it in the side drawer.
+
+Record tables open the same drawer. Use the back arrow to return to the previous
+record, the new-tab icon for a separate page, or Close to return to the table.
+Selecting a document in the file tree still switches the main reader.
+
 Related items lists each referenced record once, even when it appears several
 times. Removing the last mention leaves any separately added link in place.
 Names follow the current record. Deleted or inaccessible targets appear as

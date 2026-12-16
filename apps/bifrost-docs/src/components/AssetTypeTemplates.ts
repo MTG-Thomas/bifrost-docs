@@ -11,7 +11,7 @@ const maxFieldNameLength = 240;
 const maxOptionLength = 500;
 const maxDefaultLength = 2_000;
 
-const portableFieldTypes: AssetFieldType[] = ["text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"];
+const portableFieldTypes: AssetFieldType[] = ["text", "textbox", "richtext", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"];
 const rootProperties = new Set(["schema_version", "name", "icon", "fields"]);
 const fieldProperties = new Set(["key", "name", "type", "required", "show_in_list", "default_value", "options"]);
 
@@ -106,7 +106,7 @@ function parseField(raw: unknown, index: number, errors: string[]): PortableAsse
     if (!Array.isArray(options) || options.length === 0) errors.push(`${path}.options must contain at least one dropdown choice.`);
     if (typeof defaultValue === "string" && !options?.includes(defaultValue)) errors.push(`${path}.default_value must match one of the dropdown choices.`);
   } else if (options !== null) errors.push(`${path}.options must be null unless the type is select.`);
-  if ((type === "header" || type === "upload" || type === "relationship") && defaultValue !== null) errors.push(`${path}.default_value must be null for ${type} fields.`);
+  if ((type === "header" || type === "upload" || type === "relationship" || type === "richtext") && defaultValue !== null) errors.push(`${path}.default_value must be null for ${type} fields.`);
   if (type === "checkbox" && typeof defaultValue === "string" && !["true", "false"].includes(defaultValue.toLocaleLowerCase())) errors.push(`${path}.default_value must be true, false, or null for checkbox fields.`);
   if (type === "number" && typeof defaultValue === "string" && (!defaultValue.trim() || !Number.isFinite(Number(defaultValue)))) errors.push(`${path}.default_value must be a finite number or null for number fields.`);
   if (!key || !name || !type || typeof raw.required !== "boolean" || typeof raw.show_in_list !== "boolean" || (defaultValue !== null && typeof defaultValue !== "string") || options === undefined) return undefined;

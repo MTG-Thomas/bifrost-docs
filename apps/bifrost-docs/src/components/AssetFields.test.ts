@@ -77,3 +77,12 @@ describe("flexible asset field helpers", () => {
     expect(displayAssetValue({ type: "checkbox" }, false)).toBe("No");
   });
 });
+
+it("preserves rich markup for editing, renders a text summary, and sends explicit clears", () => {
+  const fields = safeAssetFields([{ key: "guide", name: "Guide", type: "richtext", required: true }]);
+  const guide = '<p>Read <span data-docs-record="documents:guide">Linked record</span></p>';
+  expect(safeAssetTraits(fields, { guide })).toEqual({ guide });
+  expect(displayAssetValue(fields[0], guide)).toBe("Read Linked record");
+  expect(safeAssetTraits(fields, { guide: "" })).toEqual({ guide: null });
+  expect(validateAssetTraits(fields, { guide: null })).toHaveProperty("guide");
+});

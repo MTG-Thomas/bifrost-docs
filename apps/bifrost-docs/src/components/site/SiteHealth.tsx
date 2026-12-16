@@ -1,3 +1,4 @@
+import { useRecordDrawer } from "../DetailDrawer";
 import { IntegrationIcon, useIntegrationBranding } from "../IntegrationBrand";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -35,10 +36,15 @@ function hostLabel(check: SiteCheck) {
 }
 
 function SiteCard({ check, href, organizationName }: { check: SiteCheck; href: string; organizationName?: string }) {
+  const openRecord = useRecordDrawer();
   const domain = check.type_key === "domains";
   const title = check.target_name || check.host || "Unnamed";
   const sub = domain ? (check.web_title || hostLabel(check)) : (hostLabel(check) ?? "No hostname");
-  return <Link to={href} className="sh-card" data-status={check.status} title={check.status === "ok" ? undefined : check.summary}>
+  return <Link to={href} onClick={event => {
+    if (!openRecord || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    openRecord({ kind: domain ? "domains" : "ssl-certificates", id: check.target_id, orgId: check.organization_id });
+  }} className="sh-card" data-status={check.status} title={check.status === "ok" ? undefined : check.summary}>
     <span className="sh-card__names">
       <span className="sh-card__name">{title}</span>
       <span className="sh-card__sub">{[organizationName, sub].filter(Boolean).join(" · ") || "\u00a0"}</span>

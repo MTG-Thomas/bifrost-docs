@@ -6,3 +6,8 @@ afterEach(async () => {
   (await import("@/lib/data")).clearDataCache();
   try { window.sessionStorage.clear(); } catch { /* not a browser environment */ }
 });
+
+if (typeof HTMLDialogElement !== "undefined") {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+}
