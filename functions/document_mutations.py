@@ -9,6 +9,7 @@ from bifrost import UserError, context, files, tables, workflow
 from modules import docs_access, revisions
 from modules.docs_access import caller_is_docs_admin, is_unrestricted, require_editor, require_unrestricted_or_admin
 from modules.document_metadata import normalize as normalize_metadata
+from modules.record_references import validate_document_references
 
 from functions.attachments import validate_owned_attachment_storage_path
 from functions.indexing import delete_document_index, sync_document_index
@@ -274,6 +275,7 @@ async def docs_update_document(
         changes["name"] = _require_text(title, "title", _MAX_TITLE_CHARS)
     if content is not None:
         safe_content = _require_text(content, "content", _MAX_CONTENT_CHARS, allow_empty=True)
+        await validate_document_references(organization_id, safe_content, existing.get("content") or "", doc_id)
         changes["content"] = safe_content
     if folder_id != _FOLDER_UNSET:
         safe_folder_id, folder_restricted = await _validate_folder(organization_id, folder_id)

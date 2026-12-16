@@ -30,16 +30,20 @@ type SearchDialogProps = {
   title?: string;
   description?: string;
   organizationScope?: string;
+  container?: HTMLElement | null;
+  targetType?: string;
   excludedRecord?: { id: string; kind: string };
   onSelect?: (result: CatalogSearchResult) => void | Promise<void>;
 };
 
-export function SearchDialog({ open, onOpenChange, title = "Search the catalog", description, organizationScope, excludedRecord, onSelect }: SearchDialogProps) {
+export function SearchDialog({ open, onOpenChange, title = "Search the catalog", description, organizationScope, container, targetType, excludedRecord, onSelect }: SearchDialogProps) {
   const navigate = useNavigate();
   const descriptionId = useId();
   const { organizationId, mode, organizations } = useDocsOrganizations();
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<SearchKind | "all">("all");
+  const [selectedKind, setKind] = useState<SearchKind | "all">("all");
+  const [targetKind, assetType] = targetType?.split(":") ?? [];
+  const kind = targetKind || selectedKind;
   const [global, setGlobal] = useState(!organizationId);
   const [includeDisabled, setIncludeDisabled] = useState(false);
   const [results, setResults] = useState<Result[]>([]);
@@ -68,6 +72,7 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
               const entry = catalogEntry(target.kind);
               const where = {
                 ...(scope ? { organization_id: scope } : {}),
+                ...(assetType ? { flexible_asset_type_id: assetType } : {}),
                 ...(target.kind === "configurations" ? { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID } : {}),
                 [field]: { contains: query.trim() },
               };
@@ -79,6 +84,7 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
               for (const row of rows) {
                 const data = row.data ?? {};
                 if (organizationScope !== undefined && data.organization_id !== organizationScope) continue;
+                if (assetType && data.flexible_asset_type_id !== assetType) continue;
                 if (row.id === excludedRecord?.id && target.kind === excludedRecord.kind) continue;
                 if (!includeDisabled && (data.is_enabled === false || data.archived === true)) continue;
                 const cardMatch = typeof data.integration_card_search === "string"
@@ -98,7 +104,7 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
       if (active) { setResults(groups.flat()); setError(failures.join(" · ")); setLoading(false); }
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [open, query, kind, scope, includeDisabled, attempt, organizationScope, excludedRecord?.id, excludedRecord?.kind]);
+  }, [open, query, kind, scope, includeDisabled, attempt, organizationScope, excludedRecord?.id, excludedRecord?.kind, assetType]);
   async function selectResult(result: Result) {
     if (!onSelect || selecting) return;
     setSelecting(true); setSelectionError("");
@@ -119,9 +125,9 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
     navigate(`${scope ? `/org/${scope}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`}?${params}`);
     onOpenChange(false);
   }
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className={onSelect ? "sm:max-w-md" : "sm:max-w-3xl"} aria-describedby={description ? descriptionId : undefined}><DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription id={descriptionId}>{description}</DialogDescription>}</DialogHeader>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent container={container} className={onSelect ? "sm:max-w-md" : "sm:max-w-3xl"} aria-describedby={description ? descriptionId : undefined}><DialogHeader><DialogTitle>{title}</DialogTitle>{description && <DialogDescription id={descriptionId}>{description}</DialogDescription>}</DialogHeader>
     <form onSubmit={submit} className="grid gap-4" aria-busy={selecting || loading || undefined}>{!onSelect && <div className="flex flex-wrap gap-2" role="group" aria-label="Record type"><Button size="sm" type="button" variant={kind === "all" ? "default" : "outline"} onClick={() => setKind("all")}>All records</Button>{KINDS.map((item) => <Button key={item.kind} size="sm" type="button" variant={kind === item.kind ? "default" : "outline"} onClick={() => setKind(item.kind)}>{item.label}</Button>)}</div>}
-      <Input autoFocus aria-label="Search query" placeholder="Search records and document content…" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <Input autoFocus aria-label="Search query" placeholder={targetType ? "Search records…" : "Search records and document content…"} value={query} onChange={(event) => setQuery(event.target.value)} />
       {!onSelect && <div className="flex flex-wrap items-center justify-between gap-3">{mode.kind === "picker" && organizationId ? <Button type="button" variant="outline" size="sm" onClick={() => setGlobal((value) => !value)}>{global ? "All organizations" : organizations.find((org) => org.id === organizationId)?.name ?? "Current organization"}</Button> : <span className="text-sm text-muted-foreground">{scope ? "Current organization" : "All organizations"}</span>}<label className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" className="h-5 w-5" checked={includeDisabled} onChange={(event) => setIncludeDisabled(event.target.checked)} />Include disabled records</label></div>}
       {error && <BfAlert tone="danger" title="Some results could not load">{error}<Button variant="outline" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</Button></BfAlert>}
       {selectionError && <BfAlert tone="danger" title="Could not link record">{selectionError}</BfAlert>}

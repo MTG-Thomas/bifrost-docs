@@ -24,6 +24,7 @@ from modules.docs_access import caller_is_docs_admin, require_editor, require_un
 from modules.document_metadata import METADATA_FIELDS, normalize as normalize_metadata
 from modules.indexing_core import contains_secret_like_text
 from modules.migration_core import safe_file_name
+from modules.record_references import validate_document_references
 
 
 DOCUMENTS_TABLE = "docs-documents"
@@ -316,6 +317,7 @@ async def docs_create_draft(
     if folder_restricted and not await caller_is_docs_admin():
         raise UserError("Creating a document in a restricted folder requires Bifrost Docs Administrator access")
     document_id = str(uuid.uuid4())
+    await validate_document_references(target_org, supplied_content)
     safe_content, prepared_images = _prepare_inline_images(supplied_content, inline_images)
     # Attachment references add a bounded amount of text, but validate the
     # resolved value before it becomes durable content.
@@ -406,6 +408,7 @@ async def docs_update_draft(
         if title is not None:
             changes["name"] = safe_title
         if content is not None or inline_images is not None:
+            await validate_document_references(org_id, safe_content, existing.get("content") or "", doc_id)
             changes["content"] = safe_content
         if source_refs is not None:
             changes.update(source_url=safe_refs[0]["ticket_url"] if safe_refs else None, source_refs=safe_refs)

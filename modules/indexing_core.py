@@ -184,6 +184,8 @@ def project_document(
         return IndexDecision(None, "sensitive_data")
 
     content = str(data.get("content") or "").strip()
+    # Keep live target identifiers out of the shared knowledge index.
+    content = re.sub(r"""\sdata-docs-record\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""", "", content, flags=re.I)
     if not content:
         return IndexDecision(None, "missing_content")
     title = str(data.get("name") or "Untitled document").strip() or "Untitled document"

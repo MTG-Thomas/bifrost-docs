@@ -1,4 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { RecordChip } from "./RecordChip";
+import { recordSelector } from "@/lib/recordReferences";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { files } from "bifrost";
 import { Loader2 } from "lucide-react";
 import { tables } from "@/lib/data";
@@ -44,11 +47,17 @@ export function MermaidDiagram({ source }: { source: string }) {
 export function DocumentBody({ content }: { content: string }) {
   return <div className="document-body">{splitDocumentContent(content).map((block, index) => block.kind === "mermaid" ? <MermaidDiagram key={`${index}-${block.value}`} source={block.value} /> : <span key={`${index}-${block.value}`} className="document-text">{block.value}</span>)}</div>;
 }
+// Keep the sanitized DOM stable while portals render live record labels.
+const HtmlBody = memo(function HtmlBody({ html, bodyRef }: { html: string; bodyRef: React.RefObject<HTMLDivElement> }) {
+  return <div ref={bodyRef} className="document-body rich-content" dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
 export function RichContent({ html, organizationId, title = "", onHeadings, authoredHtml = false }: { authoredHtml?: boolean; html: string; headings?: DocumentHeading[]; organizationId: string; title?: string; onHeadings?: (headings: ReaderHeading[]) => void }) {
   const headingsCallback = useRef(onHeadings);
   headingsCallback.current = onHeadings;
   const [state, setState] = useState<{ clean: string; ready: boolean }>({ clean: "", ready: false });
   const ref = useRef<HTMLDivElement>(null);
+  const [slots, setSlots] = useState<HTMLElement[]>([]);
   useEffect(() => {
     let active = true;
     setState({ clean: "", ready: false });
@@ -89,6 +98,14 @@ export function RichContent({ html, organizationId, title = "", onHeadings, auth
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
+    const nodes = Array.from(root.querySelectorAll<HTMLElement>(recordSelector));
+    nodes.forEach(node => node.replaceChildren());
+    setSlots(nodes);
+    return () => setSlots([]);
+  }, [state.clean, state.ready]);
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
     let active = true;
     const images = root.querySelectorAll<HTMLImageElement>("img[data-bifrost-attachment]");
     const urls: string[] = [];
@@ -117,8 +134,11 @@ export function RichContent({ html, organizationId, title = "", onHeadings, auth
       active = false;
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [state.clean, organizationId]);
+  }, [state.clean, state.ready, organizationId]);
   if (!state.ready) return <div className="route-state" role="status"><Loader2 className="spin" />Preparing document…</div>;
   if (!state.clean) return <p className="muted">Document content could not be prepared.</p>;
-  return <div ref={ref} className="document-body rich-content" dangerouslySetInnerHTML={{ __html: state.clean }} />;
+  return <>
+    <HtmlBody html={state.clean} bodyRef={ref} />
+    {slots.map((slot, index) => createPortal(<RecordChip value={slot.dataset.docsRecord} organizationId={organizationId} />, slot, String(index)))}
+  </>;
 }

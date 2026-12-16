@@ -1,4 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Node as TiptapNode } from "@tiptap/core";
+import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
+import { RecordChip } from "./RecordChip";
+import { SearchDialog } from "./layout/SearchDialog";
+import { parseReference, recordSelector } from "@/lib/recordReferences";
+import { createContext, useContext, Fragment, useEffect, useRef, useState } from "react";
 import { Link as TiptapLink } from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Table } from "@tiptap/extension-table";
@@ -13,7 +18,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { files } from "bifrost";
 import { tables } from "@/lib/data";
 import {
-  ClipboardPaste, CodeXml,
+  ClipboardPaste, CodeXml, AtSign,
   Bold,
   Code,
   Columns3,
@@ -144,7 +149,30 @@ function ToolButton({
   );
 }
 
-function Toolbar({ openHtml, editor, onImageUpload, imageBusy, imageError, onInsertFile }: { openHtml?: (mode: "paste" | "code") => void; editor: Editor; onImageUpload?: (file: File) => Promise<string>; imageBusy: boolean; imageError: string; onInsertFile: (file: File) => void }) {
+const EditorOrganization = createContext("");
+
+function recordNode() {
+  return TiptapNode.create({
+    name: "recordReference", group: "inline", inline: true, atom: true, marks: "",
+    addAttributes: () => ({ reference: { default: null, parseHTML: element => element.dataset.docsRecord } }),
+    parseHTML: () => [{
+      tag: recordSelector,
+      getAttrs: element => {
+        const reference = (element as HTMLElement).dataset.docsRecord;
+        return parseReference(reference) ? { reference } : false;
+      },
+    }],
+    renderHTML: ({ node }) => ["span", { "data-docs-record": node.attrs.reference }, "Linked record"],
+    addNodeView: () => ReactNodeViewRenderer(function EditorChip({ node }) {
+      const organizationId = useContext(EditorOrganization);
+      return <NodeViewWrapper as="span">
+        <RecordChip passive value={node.attrs.reference} organizationId={organizationId} />
+      </NodeViewWrapper>;
+    }),
+  });
+}
+
+function Toolbar({ organizationId, documentId, openHtml, editor, onImageUpload, imageBusy, imageError, onInsertFile }: { organizationId?: string; documentId?: string; openHtml?: (mode: "paste" | "code") => void; editor: Editor; onImageUpload?: (file: File) => Promise<string>; imageBusy: boolean; imageError: string; onInsertFile: (file: File) => void }) {
   const toolbar = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState(() => window.matchMedia?.("(max-width: 640px)").matches ? 5 : Infinity);
   function pickImage() {
@@ -158,6 +186,7 @@ function Toolbar({ openHtml, editor, onImageUpload, imageBusy, imageError, onIns
     };
     input.click();
   }
+  const [choosing, setChoosing] = useState(false);
   const [videoError, setVideoError] = useState("");
   function insertVideo() {
     setVideoError("");
@@ -196,6 +225,7 @@ function Toolbar({ openHtml, editor, onImageUpload, imageBusy, imageError, onIns
     { label: "Callout", icon: MessageSquareText, active: editor.isActive("callout"), run: () => editor.chain().focus().toggleWrap("callout").run() },
     { label: "Quote", icon: Quote, active: editor.isActive("blockquote"), run: () => editor.chain().focus().toggleBlockquote().run() },
     { label: "Set link", icon: Link2, separatorBefore: true, active: editor.isActive("link"), run: setLink },
+    ...(organizationId ? [{ label: "Insert record", icon: AtSign, run: () => setChoosing(true) }] : []),
     { label: "Insert video", icon: Video, run: insertVideo },
     { label: "Remove link", icon: Unlink, run: () => editor.chain().focus().extendMarkRange("videoEmbed").unsetMark("videoEmbed").unsetLink().run() },
     { label: "Insert table", icon: TableIcon, separatorBefore: true, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
@@ -233,7 +263,7 @@ function Toolbar({ openHtml, editor, onImageUpload, imageBusy, imageError, onIns
     update();
     return () => { observer.disconnect(); window.removeEventListener("resize", update); };
   }, [commandCount, dividerCount]);
-  const priority = ["Bold", "Italic", "Heading 2", "Bulleted list", "Set link", "Insert image",
+  const priority = ["Bold", "Italic", "Heading 2", "Bulleted list", "Set link", "Insert record", "Insert image",
     "Task list", "Numbered list", "Highlight", "Undo", "Redo", "Heading 3", "Insert table", "Callout", "Paste HTML", "Code view",
     "Insert video", "Quote", "Strikethrough", "Inline code", "Heading 1", "Heading 4", "Remove link"];
   const compact = Number.isFinite(capacity);
@@ -265,6 +295,12 @@ function Toolbar({ openHtml, editor, onImageUpload, imageBusy, imageError, onIns
         }} />
       </span>}
     </div>
+    {choosing && organizationId && <SearchDialog open onOpenChange={setChoosing} organizationScope={organizationId}
+      excludedRecord={documentId ? { kind: "documents", id: documentId } : undefined} title="Insert record"
+      onSelect={result => {
+        editor.chain().focus().insertContent({ type: "recordReference", attrs: { reference: `${result.kind}:${result.id}` } }).run();
+        setChoosing(false);
+      }} />}
     {videoError && <p className="rich-image-error" role="alert">{videoError}</p>}
     {imageError && <p className="rich-image-error" role="alert">{imageError}</p>}
   </>;
@@ -277,7 +313,7 @@ export function RichEditor({
   placeholder = "Start writing...",
   onImageUpload,
   onImageBusyChange,
-  organizationId,
+  organizationId, documentId,
   authoredHtml = false,
   onHtmlOpenChange,
 }: {
@@ -288,6 +324,7 @@ export function RichEditor({
   onImageUpload?: (file: File) => Promise<string>;
   onImageBusyChange?: (busy: boolean) => void;
   organizationId?: string;
+  documentId?: string;
   authoredHtml?: boolean;
   onHtmlOpenChange?: (open: boolean) => void;
 }) {
@@ -416,6 +453,7 @@ export function RichEditor({
         ...sopFormatting,
         ...(htmlTools?.extensions ?? []),
         VideoEmbed,
+        recordNode(),
         TiptapLink.configure({ openOnClick: false }),
         Image.configure({ inline: false }),
         Table.configure({ resizable: true }),
@@ -554,7 +592,7 @@ export function RichEditor({
       <span className="rich-editor-label" id="rich-editor-label">
         {label}
       </span>
-      {!sourceMode && <Toolbar openHtml={htmlTools ? mode => {
+      {!sourceMode && <Toolbar organizationId={organizationId} documentId={documentId} openHtml={htmlTools ? mode => {
         setSourceMode(mode);
         onHtmlOpenChange?.(true);
       } : undefined} editor={editor} onImageUpload={onImageUpload} imageBusy={imageBusy} imageError={imageError} onInsertFile={(file) => { void insertImageFiles(editor.view, [file]); }} />}
@@ -566,7 +604,7 @@ export function RichEditor({
         onReplace={(html) => editor.commands.setContent(parseHtml(editor, html))}
         onClose={() => { setSourceMode(null); onHtmlOpenChange?.(false); editor.commands.focus(); }}
       />}
-      <div hidden={Boolean(sourceMode)}><EditorContent editor={editor} aria-labelledby="rich-editor-label" /></div>
+      <div hidden={Boolean(sourceMode)}><EditorOrganization.Provider value={organizationId ?? ""}><EditorContent editor={editor} aria-labelledby="rich-editor-label" /></EditorOrganization.Provider></div>
     </div>
   );
 }

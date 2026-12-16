@@ -31,6 +31,19 @@ describe("RichEditor", () => {
     managedImageMocks.download.mockReset();
   });
 
+  it("round-trips inline references through HTML without storing resolved names", async () => {
+    managedImageMocks.get.mockResolvedValue({ id: "site", data: { name: "Current office", organization_id: "org" } });
+    const onChange = vi.fn();
+    render(<RichEditor label="Content" authoredHtml organizationId="org"
+      value='<p>Visit <span data-docs-record="locations:site">Old office</span></p>' onChange={onChange} />);
+    expect(await screen.findByText("Current office")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Heading 2" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const html = onChange.mock.calls.at(-1)?.[0];
+    expect(html).toContain('data-docs-record="locations:site"');
+    expect(html).not.toMatch(/Current office|Old office/);
+  });
+
   it("keeps advanced formatting discoverable in a compact phone menu", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     render(<RichEditor label="Content" authoredHtml value="<p>Mobile draft</p>" onChange={vi.fn()} onImageUpload={vi.fn()} />);

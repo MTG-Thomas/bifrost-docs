@@ -150,3 +150,70 @@ def test_public_traits_keeps_only_schema_declared_non_protected_values(monkeypat
         "labels": {"type": "Configurations", "values": [{"id": "cfg-1", "name": "Core switch"}]},
         "attachment": {"id": "file-1"},
     }
+
+
+def test_relationship_field_checks_type_scope_and_visibility(monkeypatch):
+    from modules import record_references
+
+    field = {"type": "relationship", "options": ["flexible-assets:router"], "name": "Gateway",
+             "key": "gateway", "required": True}
+    calls = _install(monkeypatch, {"type-1": _type(fields=[field])})
+    target = {"organization_id": "org-a", "flexible_asset_type_id": "router", "restricted": False}
+
+    async def get(table, row_id, scope):
+        assert (table, row_id, scope) == ("docs-assets", "id-1", "org-a")
+        return SimpleNamespace(data=target)
+
+    monkeypatch.setattr(record_references, "tables", SimpleNamespace(get=get))
+    existing = {"flexible_asset_type_id": "type-1"}
+
+    def save(value):
+        return asyncio.run(asset_traits.validate_asset("org-a", existing, {"traits": {"gateway": value}}))
+
+    value = "flexible-assets:id-1"
+    assert save(value)["traits"]["gateway"] == value
+    assert calls[-1] == ("org-a", "flexible-assets", "router")
+    for invalid in ["locations:id-1", "bad", None]:
+        with pytest.raises(UserError):
+            save(invalid)
+    for key, bad in [("organization_id", "org-b"), ("flexible_asset_type_id", "other"), ("archived", True)]:
+        with monkeypatch.context() as patch:
+            patch.setitem(target, key, bad)
+            with pytest.raises(UserError):
+                save(value)
+
+
+def test_chips_preserve_existing_inaccessible_links_but_validate_additions(monkeypatch):
+    from modules import record_references
+
+    seen = []
+
+    async def validate(org, value):
+        seen.append((org, value))
+
+    monkeypatch.setattr(record_references, "validate_reference", validate)
+    old = '<span data-docs-record="documents:old">Linked record</span>'
+    new = '<span data-docs-record="locations:new">Linked record</span>'
+    asyncio.run(record_references.validate_document_references("org-a", old + new + new, old))
+    assert seen == [("org-a", "locations:new")]
+    with pytest.raises(UserError):
+        asyncio.run(record_references.validate_document_references("org-a", old, document_id="old"))
+
+
+def test_legacy_location_references_require_grants_even_without_restriction_column(monkeypatch):
+    from modules import record_references
+
+    async def get(table, row_id, scope):
+        return SimpleNamespace(data={"organization_id": scope})
+
+    monkeypatch.setattr(record_references, "tables", SimpleNamespace(get=get))
+    calls = _install(monkeypatch)
+    asyncio.run(record_references.validate_reference("org-a", "locations:site"))
+    assert calls == [("org-a", "locations", None)]
+
+    async def deny(*args):
+        raise UserError("Denied")
+
+    monkeypatch.setattr(docs_access, "require_type", deny)
+    with pytest.raises(UserError, match="available record"):
+        asyncio.run(record_references.validate_reference("org-a", "locations:site"))

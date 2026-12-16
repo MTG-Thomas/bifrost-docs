@@ -307,7 +307,7 @@ def certificate_fields(data: dict[str, Any], images: dict[str, dict[str, str]] |
 
 # ---------------------------------------------------------------- custom assets (mirrors src/components/AssetFields.tsx)
 
-_SAFE_ASSET_TYPES = frozenset({"text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload"})
+_SAFE_ASSET_TYPES = frozenset({"text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"})
 _PROTECTED_ASSET_TYPES = frozenset({"password", "totp"})
 
 
@@ -363,6 +363,8 @@ def asset_fields(raw_fields: Any) -> tuple[list[dict[str, str]], set[str]]:
 def _trait_value(kind: str, value: Any, images: dict[str, dict[str, str]] | None) -> tuple[str, bool]:
     if value is None or value == "" or value == "[REDACTED]":
         return "", False
+    if kind == "relationship":
+        return "Linked record", False
     if kind == "checkbox":
         return ("Yes" if value is True or value == "true" else "No"), False
     if kind == "textbox" and isinstance(value, str):
