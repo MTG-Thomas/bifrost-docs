@@ -893,6 +893,16 @@ def _progress(state: dict[str, Any]) -> dict[str, Any]:
             "images_included": state.get("images_included", 0), "images_omitted": state.get("images_omitted", 0)}
 
 
+async def _delete_parts(parts: list[dict[str, Any]], scope: str | None) -> list[dict[str, Any]]:
+    remaining = []
+    for part in parts:
+        try:
+            await files.delete(part["path"], location=EXPORT_LOCATION, scope=scope)
+        except Exception:
+            remaining.append(part)
+    return remaining
+
+
 async def _advance(export_id: str, generation: str, fmt: str) -> dict[str, Any]:
     """One bounded step of an export or runbook job, holding the generation lease."""
     export = await _get_export(export_id)
@@ -937,12 +947,7 @@ async def _advance(export_id: str, generation: str, fmt: str) -> dict[str, Any]:
             extra = {"files_included": manifest["files"]["included"]}
         content_type = "text/html; charset=utf-8" if fmt == FORMAT_RUNBOOK else "application/zip"
         await _store_file(file_path, content, content_type.split(";")[0], export["scope"])
-        for part in state.get("parts", []):
-            try:
-                await files.delete(part["path"], location=EXPORT_LOCATION, scope=export["scope"])
-            except Exception:
-                pass  # a leftover part holds no more than the finished file does
-        state["parts"] = []
+        state["parts"] = await _delete_parts(state.get("parts", []), export["scope"])
         await _save(export_id, {"status": "completed", "phase": "complete", "state": state, "file_path": file_path, "file_name": file_name,
                                 "size_bytes": len(content), "completed_at": when.isoformat(),
                                 "expires_at": _expiry(int(export.get("retention_days") or RETENTION_DEFAULT_DAYS), when), **extra})
@@ -1051,16 +1056,22 @@ async def docs_export_resume(export_id: str) -> dict[str, Any]:
 
 
 async def _delete(export_id: str, data: dict[str, Any]) -> None:
-    paths = [part["path"] for part in (data.get("state") or {}).get("parts", [])]
-    if data.get("file_path"):
-        paths.append(str(data["file_path"]))
-    # Rotating the lease first stops any in-flight step from writing again.
-    await _save(export_id, {"status": "cancelled", "state": {**(data.get("state") or {}), "generation": str(uuid.uuid4())}})
-    for path in paths:
+    state = {**(data.get("state") or {}), "generation": str(uuid.uuid4())}
+    file_path = data.get("file_path")
+    scope = data.get("scope")
+    # Revoke the worker lease before attempting storage cleanup.
+    await _save(export_id, {"status": "cancelled", "state": state})
+    state["parts"] = await _delete_parts(state.get("parts", []), scope)
+    if file_path:
         try:
-            await files.delete(path, location=EXPORT_LOCATION, scope=data.get("scope"))
+            await files.delete(str(file_path), location=EXPORT_LOCATION, scope=scope)
         except Exception:
             pass
+        else:
+            file_path = None
+    if state["parts"] or file_path:
+        await _save(export_id, {"state": state, "file_path": file_path})
+        raise UserError("Some files could not be deleted. Try again.")
     await tables.delete_document(EXPORTS_TABLE, str(export_id))
 
 
