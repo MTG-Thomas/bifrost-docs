@@ -223,10 +223,9 @@ export function BfDataTable<Row>({
   };
 
   const activate = (row: Row, event?: MouseEvent<HTMLTableRowElement>) => {
-    onRowActivate?.(row);
     const href = getRowHref?.(row);
-    if (!href) return;
-    if (event && "metaKey" in event && (event.metaKey || event.ctrlKey)) window.open(href, "_blank", "noopener,noreferrer");
+    if (href && (event?.metaKey || event?.ctrlKey)) window.open(href, "_blank", "noopener,noreferrer");
+    else onRowActivate?.(row);
   };
 
   const totalPages = pagination ? Math.max(1, Math.ceil(pagination.total / pagination.pageSize)) : 1;
@@ -305,7 +304,7 @@ export function BfDataTable<Row>({
                     const content = readCell(column, row);
                     const actionLabel = `Open ${typeof content === "string" || typeof content === "number" ? content : rowId}`;
                     const cell = <CellContent content={content} lines={column.clampLines ?? DEFAULT_CLAMP_LINES} />;
-                    const primary = column.id === actionColumnId && interactive ? href ? <a className="bds-data-table__row-action" href={href} aria-label={actionLabel} onClick={(event) => { event.stopPropagation(); if (onRowActivate) { event.preventDefault(); onRowActivate(row); } }}>{cell}</a> : <button className="bds-data-table__row-action" type="button" aria-label={actionLabel} onClick={(event) => { event.stopPropagation(); onRowActivate?.(row); }}>{cell}</button> : cell;
+                    const primary = column.id === actionColumnId && interactive ? href ? <a className="bds-data-table__row-action" href={href} aria-label={actionLabel} onClick={(event) => { event.stopPropagation(); if (onRowActivate && !event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); onRowActivate(row); } }}>{cell}</a> : <button className="bds-data-table__row-action" type="button" aria-label={actionLabel} onClick={(event) => { event.stopPropagation(); onRowActivate?.(row); }}>{cell}</button> : cell;
                     return <td key={column.id} className={column.className} data-align={column.align ?? "start"}>
                       {column.trailing ? <span className="bds-data-table__cell-with-trailing">{primary}{column.trailing(row)}</span> : primary}
                     </td>;

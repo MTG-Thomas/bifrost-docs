@@ -217,3 +217,29 @@ def test_legacy_location_references_require_grants_even_without_restriction_colu
     monkeypatch.setattr(docs_access, "require_type", deny)
     with pytest.raises(UserError, match="available record"):
         asyncio.run(record_references.validate_reference("org-a", "locations:site"))
+
+
+@pytest.mark.parametrize("kind", ["richtext", "textbox"])
+def test_formatted_traits_validate_new_chips_and_required_content(monkeypatch, kind):
+    from modules import record_references
+
+    field = {"type": kind, "name": "Guide", "key": "guide", "required": True}
+    _install(monkeypatch, {"type-1": _type(fields=[field])})
+    old = '<span data-docs-record="documents:old">Linked record</span>'
+    existing = {"flexible_asset_type_id": "type-1", "traits": {"guide": old}}
+
+    async def deny(org, value):
+        assert (org, value) == ("org-a", "locations:new")
+        raise UserError("Unavailable")
+
+    monkeypatch.setattr(record_references, "validate_reference", deny)
+
+    def save(value):
+        return asyncio.run(asset_traits.validate_asset("org-a", existing, {"traits": {"guide": value}}))
+
+    assert save(f"<p>{old}</p>")["traits"]["guide"] == f"<p>{old}</p>"
+    with pytest.raises(UserError, match="Unavailable"):
+        save(old + '<span data-docs-record="locations:new">Linked record</span>')
+    for empty in (None, "<p><br></p>", "<p>&nbsp;</p>"):
+        with pytest.raises(UserError, match="required"):
+            save(empty)

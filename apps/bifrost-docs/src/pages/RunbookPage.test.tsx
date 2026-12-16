@@ -21,7 +21,7 @@ vi.mock("bifrost", () => ({
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: mocks.mutate.get(reference) ?? vi.fn() }),
 }));
 vi.mock("@/components/bifrost/BfDialog", () => ({
-  BfDialog: ({ open, title, children, footer }: { open: boolean; title: string; children: React.ReactNode; footer?: React.ReactNode }) => open ? <section role="dialog" aria-label={title}><h2>{title}</h2>{children}{footer}</section> : null,
+  BfDialog: ({ open, title, children, footer, headerActions }: { headerActions?: React.ReactNode; open: boolean; title: string; children: React.ReactNode; footer?: React.ReactNode }) => open ? <section role="dialog" aria-label={title}><h2>{title}</h2>{headerActions}{children}{footer}</section> : null,
 }));
 vi.mock("@/components/layout/useDocsOrganizations", () => ({
   useDocsOrganizations: () => ({ organizationId: mocks.organizationId, mode: mocks.mode, organizations: mocks.organizations, loading: false, error: "", retry: vi.fn() }),
@@ -101,11 +101,17 @@ describe("Runbook page", () => {
   });
 
   it("opens a runbook in a new tab and resumes a failed one", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => "<p>Sample content</p>" }));
     const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
     const open = vi.spyOn(window, "open").mockImplementation(() => tab as unknown as Window);
     render(<RunbookPage />);
     const table = await screen.findByRole("table", { name: "Runbooks" });
     fireEvent.click(within(table).getByRole("button", { name: "Open runbook Alpha" }));
+    const preview = await screen.findByTitle("Runbook preview");
+    expect(preview).toHaveAttribute("sandbox", "");
+    expect(preview).toHaveAttribute("srcdoc", "<p>Sample content</p>");
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open in new tab" }));
     await waitFor(() => expect(tab.location.href).toBe("https://files.example/runbook.html?sig=1"));
     expect(open).toHaveBeenCalledWith("", "_blank");
     expect(tab.opener).toBeNull();

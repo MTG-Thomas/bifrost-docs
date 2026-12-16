@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { ago, compareChecks, daysPhrase, daysUntil, expiryLevel, isStale, type SiteCheck } from "./siteHealth";
+import { renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { useSiteCheck, ago, compareChecks, daysPhrase, daysUntil, expiryLevel, isStale, type SiteCheck } from "./siteHealth";
+
+vi.mock("bifrost", () => ({ tables: { get: async () => null } }));
 
 const now = Date.parse("2026-12-01T12:00:00Z");
 const check = (over: Partial<SiteCheck>): SiteCheck => ({ id: "x", organization_id: "o", type_key: "domains", target_id: "x", status: "ok", ...over });
@@ -55,4 +58,11 @@ describe("signals", () => {
     expect(list.find((item) => item.key === "domain")).toMatchObject({ value: "Lapsed", status: "warning" });
     expect(list.find((item) => item.key === "web")).toMatchObject({ value: "HTTP", status: "warning" });
   });
+});
+
+it("finishes loading when a new site has no health check yet", async () => {
+  const { result, unmount } = renderHook(() => useSiteCheck("new", "org"));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current).toEqual({ data: null, loading: false, error: "" });
+  unmount();
 });

@@ -3,7 +3,7 @@ import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import { RecordChip } from "./RecordChip";
 import { SearchDialog } from "./layout/SearchDialog";
 import { parseReference, recordSelector } from "@/lib/recordReferences";
-import { createContext, useContext, Fragment, useEffect, useRef, useState } from "react";
+import { createContext, useContext, Fragment, useId, useEffect, useRef, useState } from "react";
 import { Link as TiptapLink } from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Table } from "@tiptap/extension-table";
@@ -263,7 +263,7 @@ function Toolbar({ organizationId, documentId, openHtml, editor, onImageUpload, 
     update();
     return () => { observer.disconnect(); window.removeEventListener("resize", update); };
   }, [commandCount, dividerCount]);
-  const priority = ["Bold", "Italic", "Heading 2", "Bulleted list", "Set link", "Insert record", "Insert image",
+  const priority = ["Insert record", "Bold", "Italic", "Bulleted list", "Heading 2", "Set link", "Insert image",
     "Task list", "Numbered list", "Highlight", "Undo", "Redo", "Heading 3", "Insert table", "Callout", "Paste HTML", "Code view",
     "Insert video", "Quote", "Strikethrough", "Inline code", "Heading 1", "Heading 4", "Remove link"];
   const compact = Number.isFinite(capacity);
@@ -295,7 +295,7 @@ function Toolbar({ organizationId, documentId, openHtml, editor, onImageUpload, 
         }} />
       </span>}
     </div>
-    {choosing && organizationId && <SearchDialog open onOpenChange={setChoosing} organizationScope={organizationId}
+    {choosing && organizationId && <SearchDialog container={toolbar.current?.closest("dialog")} open onOpenChange={setChoosing} organizationScope={organizationId}
       excludedRecord={documentId ? { kind: "documents", id: documentId } : undefined} title="Insert record"
       onSelect={result => {
         editor.chain().focus().insertContent({ type: "recordReference", attrs: { reference: `${result.kind}:${result.id}` } }).run();
@@ -328,6 +328,7 @@ export function RichEditor({
   authoredHtml?: boolean;
   onHtmlOpenChange?: (open: boolean) => void;
 }) {
+  const labelId = useId();
   const [htmlTools] = useState(() => authoredHtml ? createAuthoredHtml() : null);
   const [sourceMode, setSourceMode] = useState<"paste" | "code" | null>(null);
   const previewMap = useRef(new Map<string, string>());
@@ -589,7 +590,7 @@ export function RichEditor({
   if (!editor) return null;
   return (
     <div className="rich-editor">
-      <span className="rich-editor-label" id="rich-editor-label">
+      <span className="rich-editor-label" id={labelId}>
         {label}
       </span>
       {!sourceMode && <Toolbar organizationId={organizationId} documentId={documentId} openHtml={htmlTools ? mode => {
@@ -604,7 +605,7 @@ export function RichEditor({
         onReplace={(html) => editor.commands.setContent(parseHtml(editor, html))}
         onClose={() => { setSourceMode(null); onHtmlOpenChange?.(false); editor.commands.focus(); }}
       />}
-      <div hidden={Boolean(sourceMode)}><EditorOrganization.Provider value={organizationId ?? ""}><EditorContent editor={editor} aria-labelledby="rich-editor-label" /></EditorOrganization.Provider></div>
+      <div hidden={Boolean(sourceMode)}><EditorOrganization.Provider value={organizationId ?? ""}><EditorContent editor={editor} aria-labelledby={labelId} /></EditorOrganization.Provider></div>
     </div>
   );
 }

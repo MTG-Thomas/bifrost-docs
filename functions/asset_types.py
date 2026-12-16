@@ -34,7 +34,7 @@ _MAX_FIELD_NAME = 240
 _MAX_FIELD_KEY = 128
 _MAX_OPTION = 500
 _MAX_DEFAULT = 2_000
-_NATIVE_FIELD_TYPES = frozenset({"text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"})
+_NATIVE_FIELD_TYPES = frozenset({"text", "textbox", "richtext", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"})
 _PORTABLE_FIELD_KEYS = frozenset({"key", "name", "type", "required", "show_in_list", "default_value", "options"})
 _KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -144,7 +144,7 @@ def _portable_values(values: Any, *, importing: bool = False) -> dict[str, Any]:
             if options is not None:
                 raise UserError(f"{label}.options is allowed only for select fields")
             safe_options = None
-        if field_type in {"header", "upload", "relationship"} and default is not None:
+        if field_type in {"header", "upload", "relationship", "richtext"} and default is not None:
             raise UserError(f"{label}.default_value is not supported for {field_type} fields")
         if field_type == "checkbox" and default is not None and default.casefold() not in {"true", "false"}:
             raise UserError(f"{label}.default_value must be true, false, or null for a checkbox field")

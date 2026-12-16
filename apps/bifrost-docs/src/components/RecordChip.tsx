@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+import { useRecordDrawer } from "./DetailDrawer";
 import { ArrowUpRight, Box, ChevronDown, FileText, Globe, KeyRound, Link2Off, MapPin, ShieldCheck } from "lucide-react";
 import { Link } from "react-router-dom";
 import { catalogEntry } from "@/lib/catalog";
@@ -33,6 +35,9 @@ function Unavailable() {
 function ResolvedChip({ kind, id, organizationId, subtype, passive }: NonNullable<ReturnType<typeof parseReference>> & {
   organizationId: string; subtype?: string; passive?: boolean;
 }) {
+  const openRecord = useRecordDrawer();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const entry = catalogEntry(kind);
   const { row, loading, error } = useRecord(entry.table, id, 0, true, organizationId);
   if (loading && !row) return <span className="docs-chip is-unavailable">Loading…</span>;
@@ -42,19 +47,36 @@ function ResolvedChip({ kind, id, organizationId, subtype, passive }: NonNullabl
   const label = <><Icon size={14} aria-hidden /><span>{row.name}</span></>;
   if (passive) return <span className="docs-chip">{label}</span>;
   const path = `/org/${encodeURIComponent(organizationId)}/${kind}/${encodeURIComponent(id)}`;
-  return <Popover>
+  const excerpt = open && kind === "documents" && typeof row.content === "string"
+    ? documentExcerpt(row.content) : "";
+  return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
-      <button type="button" className="docs-chip" onClick={event => event.stopPropagation()}>{label}<ChevronDown size={12} aria-hidden /></button>
+      <button ref={trigger} type="button" className="docs-chip" onClick={event => event.stopPropagation()}>{label}<ChevronDown size={12} aria-hidden /></button>
     </PopoverTrigger>
-    <PopoverContent aria-label={row.name} className="docs-record-preview" collisionPadding={12} sideOffset={7} onClick={event => event.stopPropagation()}>
+    <PopoverContent container={trigger.current?.closest("dialog")} aria-label={row.name} className="docs-record-preview" collisionPadding={12} sideOffset={7} onClick={event => event.stopPropagation()}>
       <div className="docs-record-heading">
         <span><Icon size={20} /></span>
         <div><small>{entry.singular}</small><strong>{row.name}</strong></div>
       </div>
+      {excerpt && <p className="docs-record-excerpt">{excerpt}</p>}
       <RecordDetails row={row} fields={details[kind]} />
-      <Link to={path}>Open record <ArrowUpRight size={15} /></Link>
+      <Link to={path} onClick={event => {
+        if (!openRecord || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        setOpen(false);
+        openRecord({ kind, id, orgId: organizationId, typeId: typeof row.flexible_asset_type_id === "string" ? row.flexible_asset_type_id : undefined });
+      }}>{kind === "documents" ? "Expand document" : "Open record"} <ArrowUpRight size={15} /></Link>
     </PopoverContent>
   </Popover>;
+}
+
+function documentExcerpt(html: string) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  template.content.querySelectorAll("script, style, [data-docs-record]").forEach(node => node.remove());
+  template.content.querySelectorAll("p, br, li, div, h1, h2, h3, h4").forEach(node => node.after(" "));
+  const text = template.content.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  return text.length > 155 ? text.slice(0, 152).trimEnd() + "…" : text;
 }
 
 function RecordDetails({ row, fields }: { row: Row; fields: Record<string, string> }) {

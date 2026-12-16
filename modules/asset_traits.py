@@ -16,11 +16,11 @@ from typing import Any
 from bifrost import UserError, tables
 
 from modules import docs_access
-from modules.record_references import validate_reference
+from modules.record_references import references, validate_document_references, validate_reference
 
 TYPES_TABLE = "docs-flexible-asset-types"
 
-_SAFE_TYPES = frozenset({"text", "textbox", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"})
+_SAFE_TYPES = frozenset({"text", "textbox", "richtext", "number", "date", "checkbox", "select", "header", "url", "tag", "upload", "relationship"})
 _PROTECTED_TYPES = frozenset({"password", "totp"})
 _EDITABLE_TYPES = _SAFE_TYPES - {"header", "upload"}
 _TYPE_ALIASES = {
@@ -126,6 +126,8 @@ def _validate_value(field: Mapping[str, Any], value: Any) -> None:
         raise UserError(f"{name} must be a scalar value")
     if _empty(value):
         return
+    if kind == "richtext" and not isinstance(value, str):
+        raise UserError(f"{name} must be text")
     if kind == "checkbox" and not isinstance(value, bool):
         raise UserError(f"{name} must be a checkbox value")
     if kind == "number":
@@ -234,6 +236,10 @@ async def validate_asset(organization_id: str, existing: dict, changes: dict, *,
         if not (field["kind"] == "textbox" and isinstance(value, list)
                 and (restore or (validated_interfaces and key == "interfaces"))):
             _validate_value(field, value)
+        if field["kind"] in {"textbox", "richtext"} and isinstance(value, str):
+            if field["required"] and not re.sub(r"</?[a-zA-Z][^>]*>|&nbsp;", "", value).strip() and not references(value):
+                raise UserError(f"{field['name']} is required")
+            await validate_document_references(organization_id, value, str(merged.get(key) or ""))
         if field["kind"] == "relationship" and not _empty(value):
             if len(field["options"]) != 1:
                 raise UserError("Select a relationship target type")

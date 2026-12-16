@@ -80,7 +80,7 @@ function useLoad<T>(key: string | null, initial: T, run: (isCurrent: () => boole
     let active = true;
     setState((current) => ({ ...current, loading: true, error: "" }));
     run(() => active)
-      .then((data) => { if (active && data !== null) setState({ data, loading: false, error: "" }); })
+      .then((data) => { if (active) setState({ data: data ?? initial, loading: false, error: "" }); })
       .catch((failure: unknown) => { if (active) setState({ data: initial, loading: false, error: failure instanceof Error ? failure.message : String(failure) }); });
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps

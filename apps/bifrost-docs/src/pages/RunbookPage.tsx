@@ -1,3 +1,4 @@
+import { JobDrawer, RunbookPreview } from "@/components/JobDrawer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Download, ExternalLink, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { tables, useWorkflowMutation } from "@/lib/data";
@@ -102,6 +103,7 @@ export function RunbookPage() {
   const [assetTypeKeys, setAssetTypeKeys] = useState<string[]>([]);
   const [retentionDays, setRetentionDays] = useState(String(RETENTION_DEFAULT_DAYS));
   const [choices, setChoices] = useState<{ folders: Array<{ key: string; label: string }>; assetTypes: Array<{ key: string; label: string }> }>({ folders: [], assetTypes: [] });
+  const [selectedId, setSelectedId] = useState("");
   const [jobs, setJobs] = useState<RunbookJob[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -125,6 +127,7 @@ export function RunbookPage() {
     }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
+  const selectedJob = jobs.find(job => job.id === selectedId);
   const active = jobs.some((job) => ACTIVE.has(job.status));
   useEffect(() => {
     if (!active) return;
@@ -207,7 +210,7 @@ export function RunbookPage() {
     { id: "expires", header: "Expires", cell: (job) => job.status === "completed" ? <span title={timeLabel(job.expires_at)}>{expiresLabel(job.expires_at)}</span> : "—" },
     { id: "actions", header: "Actions", cell: (job) => <span className="flex flex-wrap gap-2">
       {job.downloadable && <BfButton variant="secondary" icon={<Download size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "download")} aria-label={`Download runbook ${organizationLabel(job)}`}>Download</BfButton>}
-      {job.downloadable && <BfButton variant="ghost" icon={<ExternalLink size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "open")} aria-label={`Open runbook ${organizationLabel(job)}`}>Open</BfButton>}
+      {job.downloadable && selectedId !== job.id && <BfButton variant="ghost" onClick={() => setSelectedId(job.id)} aria-label={`Open runbook ${organizationLabel(job)}`}>Open</BfButton>}
       {job.status === "failed" && <BfButton variant="secondary" icon={<RotateCcw size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "resume")}>Resume</BfButton>}
       <BfButton variant="ghost" icon={<Trash2 size={15} />} disabled={Boolean(busy)} onClick={() => setConfirmDelete(job)} aria-label={`Delete runbook ${organizationLabel(job)}`}>{ACTIVE.has(job.status) ? "Cancel" : "Delete"}</BfButton>
     </span> },
@@ -241,11 +244,15 @@ export function RunbookPage() {
       {notice && <BfAlert tone="success" title="Runbook started">{notice}</BfAlert>}
       {error && <BfAlert tone="danger" title="Runbook action failed">{error}</BfAlert>}
       <BfDataTable<RunbookJob>
-        rows={jobs} columns={columns} getRowId={(job) => job.id} ariaLabel="Runbooks" caption={isAdmin ? "Runbooks" : "Your runbooks"} loading={loading}
+        rows={jobs} onRowActivate={job => setSelectedId(job.id)} columns={columns} getRowId={(job) => job.id} ariaLabel="Runbooks" caption={isAdmin ? "Runbooks" : "Your runbooks"} loading={loading}
         toolbar={<div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">{isAdmin ? "Runbooks" : "Your runbooks"}</h2><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void refresh()}>Refresh</BfButton></div>}
         emptyState={{ title: "No runbooks yet", description: "Generate one above. Finished runbooks stay here until they expire or you delete them." }}
       />
     </div>
+    {selectedJob && <JobDrawer key={selectedJob.id} job={selectedJob} columns={columns} close={() => setSelectedId("")} title={organizationLabel(selectedJob)}
+      headerActions={selectedJob.downloadable && <button type="button" aria-label="Open in new tab" title="Open in new tab" disabled={Boolean(busy)} onClick={() => void act(selectedJob, "open")}><ExternalLink size={16} /></button>}>
+      {selectedJob.downloadable && <RunbookPreview load={() => download.mutate({ export_id: selectedJob.id })} />}
+    </JobDrawer>}
     <BfDialog open={Boolean(confirmDelete)} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }} title={confirmDelete && ACTIVE.has(confirmDelete.status) ? "Cancel this runbook?" : "Delete this runbook?"}
       description="The runbook and its stored file are removed. The audit trail keeps a record."
       footer={<><BfButton variant="secondary" onClick={() => setConfirmDelete(null)}>Keep runbook</BfButton><BfButton variant="danger" disabled={Boolean(busy)} onClick={() => confirmDelete && void act(confirmDelete, "delete")}>Delete runbook</BfButton></>}>
