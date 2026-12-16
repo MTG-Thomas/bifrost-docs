@@ -17,7 +17,7 @@ from typing import Any
 from bifrost import UserError, context, integrations, tables, workflow
 
 from functions.export_recovery import _open_archive, _source_api
-from modules import assets, revisions
+from modules import assets, docs_access, revisions
 from modules.docs_access import caller_is_provider, require_docs_admin, require_editor, require_type, require_unrestricted_or_admin
 from modules.docs_secrets import decrypt_with, encrypt_with, initialize_keyring, load_keyring, totp_code
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes
@@ -37,14 +37,15 @@ def _caller_org_id() -> str:
 
 
 async def _audit(organization_id: str, event_type: str, entity_id: str, summary: str, metadata: dict[str, Any] | None = None) -> None:
+    actor, actor_name = docs_access.audit_actor(context)
     await tables.insert(AUDIT_TABLE, {
         "organization_id": organization_id,
         "event_type": event_type,
         "entity_type": "password",
         "entity_id": entity_id,
         "summary": summary,
-        "actor": str(getattr(context, "user_id", None) or "workflow"),
-        "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
+        "actor": actor or "workflow",
+        "actor_name": actor_name,
         "occurred_at": datetime.now(timezone.utc).isoformat(),
         "metadata": metadata or {},
     })

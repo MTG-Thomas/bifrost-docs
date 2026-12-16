@@ -234,3 +234,23 @@ def test_import_requires_provider_admin(monkeypatch, docs_roles):
     docs_roles.members = {"role-admin": set(), "role-editor": set()}
     with pytest.raises(secrets.UserError):
         asyncio.run(secrets.docs_import_otp_seeds("org-a"))
+
+def test_secret_audit_records_the_original_caller_under_run_as(monkeypatch, keyring, docs_roles):
+    docs_roles.members = {"role-admin": set(), "role-editor": set()}
+    store = _Store({"pw-1": _password_row()})
+    monkeypatch.setattr(secrets, "tables", store)
+    _customer(monkeypatch, secrets)
+    ctx = SimpleNamespace(
+        org_id="org-a", user_id="run-as-user", original_user_id="user-1",
+        original_user_name="Casey Original", original_user_is_platform_admin=False,
+        name="Run As Identity", email="runas@example.com",
+        is_platform_admin=False, organization=SimpleNamespace(is_provider=False),
+    )
+    monkeypatch.setattr(secrets, "context", ctx)
+    monkeypatch.setattr(docs_access, "context", ctx)
+
+    asyncio.run(secrets.docs_reveal_secret("pw-1"))
+
+    [event] = [data for table, data in store.inserts if table == "docs-audit-events"]
+    assert event["actor"] == "user-1"
+    assert event["actor_name"] == "Casey Original"

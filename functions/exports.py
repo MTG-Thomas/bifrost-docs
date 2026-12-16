@@ -244,15 +244,15 @@ def public_export(row_id: str, data: dict[str, Any]) -> dict[str, Any]:
 
 async def _audit(organization_id: str, event_type: str, export_id: str, summary: str, metadata: dict[str, Any] | None = None,
                  entity_type: str = "export") -> None:
-    user_id, _ = docs_access._identity()
+    actor, actor_name = docs_access.audit_actor(context)
     await tables.insert(AUDIT_TABLE, {
         "organization_id": organization_id,
         "event_type": event_type,
         "entity_type": entity_type,
         "entity_id": export_id,
         "summary": summary,
-        "actor": user_id or "workflow",
-        "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
+        "actor": actor or "workflow",
+        "actor_name": actor_name,
         "occurred_at": _now(),
         "metadata": metadata or {},
     })
@@ -813,13 +813,13 @@ def _may_view(data: dict[str, Any]) -> bool:
 def _new_row(fmt: str, org_ids: list[str], names: dict[str, str], kinds: list[str], plan: list[dict[str, Any]], *, include_passwords: bool,
              include_restricted: bool, requester_org: str, export_id: str, generation: str,
              retention_days: int = RETENTION_DEFAULT_DAYS) -> dict[str, Any]:
-    user_id, _ = docs_access._identity()
+    user_id, requested_by_name = docs_access.audit_actor(context)
     created = _now()
     folder = "runbooks" if fmt == FORMAT_RUNBOOK else "exports"
     return {
         "format": fmt,
         "requested_by": user_id,
-        "requested_by_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
+        "requested_by_name": requested_by_name,
         "requester_organization_id": requester_org,
         "organization_ids": org_ids,
         "organization_names": [names[org_id] for org_id in org_ids],

@@ -97,3 +97,19 @@ def test_file_policies_require_type_prefixes_for_customer_users() -> None:
         text = yaml.safe_dump(policy["policies"])
         if "docs_allowed_file_paths" in text:
             assert "docs_type_itglue_file_paths" in text and "docs_type_bifrost_file_paths" in text, policy["location"]
+
+def test_audit_actor_prefers_the_original_caller_identity() -> None:
+    run_as = SimpleNamespace(
+        user_id="run-as-user", original_user_id="caller-1", original_user_name="Caller One",
+        name="Run As", email="runas@example.test",
+    )
+    assert docs_access.audit_actor(run_as) == ("caller-1", "Caller One")
+
+    unnamed = SimpleNamespace(
+        user_id="run-as-user", original_user_id="caller-1",
+        name="Run As", email="runas@example.test",
+    )
+    assert docs_access.audit_actor(unnamed) == ("caller-1", None)
+
+    direct = SimpleNamespace(user_id="caller-2", name="Pat", email="pat@example.test")
+    assert docs_access.audit_actor(direct) == ("caller-2", "Pat")
