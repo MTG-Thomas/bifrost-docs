@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import zipfile
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -347,3 +348,26 @@ def test_unified_asset_exports_deduplicate_legacy_requests_and_check_file_types(
     assert not exports._row_visible("attachments", row, org, False)
     assert not exports._row_visible("attachments", {**row, "flexible_asset_type_id": "type-b"}, org, False)
     assert exports._row_visible("attachments", {**row, "flexible_asset_type_id": "type-a"}, org, False)
+
+def test_unremoved_export_parts_stay_tracked_for_expiry_cleanup(env, monkeypatch):
+    failed: set[str] = set()
+    original_delete = env.files.delete
+
+    async def flaky_delete(path, **kwargs):
+        if "/parts/" in path and path not in failed:
+            failed.add(path)
+            raise RuntimeError("storage unavailable")
+        await original_delete(path, **kwargs)
+
+    monkeypatch.setattr(env.files, "delete", flaky_delete)
+    started = asyncio.run(exports.docs_export_start(["org-a"], ["documents"], retention_days=1))
+    assert _run_to_completion(env, started["id"])["status"] == "completed"
+
+    row = env.tables.rows["docs-exports"][started["id"]]
+    remaining = row["state"]["parts"]
+    assert remaining and all("/parts/" in part["path"] for part in remaining)
+    assert all((exports.EXPORT_LOCATION, part["path"]) in env.files.stored for part in remaining)
+
+    row["expires_at"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    assert asyncio.run(exports.docs_exports_purge_expired())["purged"] == 1
+    assert all((exports.EXPORT_LOCATION, part["path"]) not in env.files.stored for part in remaining)

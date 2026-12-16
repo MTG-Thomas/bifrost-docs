@@ -937,12 +937,14 @@ async def _advance(export_id: str, generation: str, fmt: str) -> dict[str, Any]:
             extra = {"files_included": manifest["files"]["included"]}
         content_type = "text/html; charset=utf-8" if fmt == FORMAT_RUNBOOK else "application/zip"
         await _store_file(file_path, content, content_type.split(";")[0], export["scope"])
+        remaining_parts = []
         for part in state.get("parts", []):
             try:
                 await files.delete(part["path"], location=EXPORT_LOCATION, scope=export["scope"])
             except Exception:
-                pass  # a leftover part holds no more than the finished file does
-        state["parts"] = []
+                # Keep failed deletions tracked so expiry retries them.
+                remaining_parts.append(part)
+        state["parts"] = remaining_parts
         await _save(export_id, {"status": "completed", "phase": "complete", "state": state, "file_path": file_path, "file_name": file_name,
                                 "size_bytes": len(content), "completed_at": when.isoformat(),
                                 "expires_at": _expiry(int(export.get("retention_days") or RETENTION_DEFAULT_DAYS), when), **extra})
