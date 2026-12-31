@@ -36,7 +36,7 @@ syncing until you cut over.
 - **Assets.** Provider administrators define types once in Settings → Asset
   types. Start blank, use a Firewall or Network switch template, or import a
   [JSON definition](docs/ASSET_TYPE_TEMPLATES_SCOPE.md). Each organization keeps its own records and access grants.
-- **Record sync.** A provider workflow can [sync batches of up to 100 records](docs/RECORD_UPSERT_SCOPE.md)
+- **Record sync.** A provider can use the [Python SDK](docs/PYTHON_SDK.md) or a workflow to [sync batches of up to 100 records](docs/RECORD_UPSERT_SCOPE.md)
   by source system and external ID. Configuration and custom asset edits keep the previous version in History.
   The audit trail shows who changed which fields and the source of the change.
 - **Organization home pages.** Each organization has a dashboard of tiles. Other Solutions,
@@ -55,7 +55,7 @@ syncing until you cut over.
 - **Revision history.** Every edit to a document or record keeps the previous version. Anyone
   who can read the record can view its history, and Editors can restore a version. Password
   history never shows old values, but restoring brings an overwritten password back.
-- **Access control and audit.** One customer default (every record type, until you narrow it),
+- **Access control and audit.** One customer default (all record types except Passwords until an administrator changes it),
   per-organization overrides and per-user grants, modelled on IT Glue's asset-type permissions. Internal staff can be limited by record type
   and organization in Settings → Staff access; Administrators are never limited. Reveals, edits, exports and access changes go to the
   audit trail.
@@ -98,10 +98,11 @@ Bifrost creates these roles if they are missing. Assign users after installation
 
 Customer users see the record types their organization gets (Settings → Customer access).
 Each organization follows the **customer default** unless an administrator customizes it, and
-individual people can be granted more. The default starts as every record type, including
-Passwords; narrow it before inviting customer users if that is too broad. "Reset all
+individual people can be granted more. The built-in default includes all record types except
+Passwords. Provider administrators can grant Passwords in Settings → Customer access. "Reset all
 organizations" puts every organization back on the default. New organizations pick up the
-default daily (`docs_seed_access_defaults`).
+default daily (`docs_seed_access_defaults`). See [Customer Passwords upgrade notes](docs/CUSTOMER_PASSWORDS_UPGRADE.md)
+for the access changes on upgrade and how to restore intended access.
 
 Enforcement happens in three places:
 
@@ -152,6 +153,11 @@ Refresh to reconnect to the running workflow. It verifies each copy, updates
 links, history and grants, and retains the private source tables for recovery.
 If verification fails, resolve the conflict and use **Retry upgrade**.
 Matching rows are reused. A conflicting row is never overwritten.
+
+On an installation that already completed the asset upgrade, the first Docs
+visit publishes the verified version for table access. API-only clients can
+call `docs_upgrade_status` once as a Docs user to do the same. No data is copied
+again.
 
 Configurations and other assets share `docs-assets`, with the type in
 `flexible_asset_type_id` and field values in `traits`. The seeded type ID is
